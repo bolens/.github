@@ -39,3 +39,24 @@ collector after repairing its cause; do not manually advance state. A failed
 collector retains the prior successful state. Do not retire an old report owner
 until both passing and deliberately failed native test results have been emitted,
 uploaded and downloaded with matching source identities and SHA-256 values.
+
+## Durable monthly history
+
+The separate trusted history job publishes selected successful main cron/manual
+reports to the data-only `native-history/asking-css` branch in this repository.
+The current policy selects Asking's monthly CSS history and Markdown report.
+It verifies hashes from the server-bound index and atomically appends every
+generation under `snapshots/<pipeline>-<revision>/`, preserving the prior tree.
+Late older reports are retained; existing generation contents cannot change. PRs, failures and incomplete
+collections cannot update this branch. Payloads remain opaque and never execute.
+The source catalog records each native pipeline, revision and file hash. It
+fails closed at 500 generations or 1 MiB rather than silently dropping reports.
+
+Native consumers resolve the public history branch to a commit and restore files
+from that immutable commit, merging periods from all retained generations and
+the checked-in baseline before computing the next month. This preserves the
+rolling history beyond 14-day artifact expiry without giving source jobs a write
+credential. History publication uses a separate default-branch-only job; the main
+collector retains its read-only permissions. The history branch contains data only,
+so it does not trigger application checks or change protected main. Repair a failed
+publisher and rerun the workflow; failed runs do not become successful state owners.

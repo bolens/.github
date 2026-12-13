@@ -73,7 +73,7 @@ jobs:
       - name: Validate Docker development image
         if: runner.os == 'Linux'
         run: |
-          # This nix2container revision references a GitHub patch URL returning 503.
+          # Preload the vendored fixed-output transport patch for this nix2container revision.
           if [ "$(jq -r '.nodes.nix2container.locked.rev' devenv.lock)" = 42d1df94f001a9416ef08be7b305144074aca9d2 ]; then
             nix build --impure --no-link --file scripts/cache-nix2container-patch.nix
           fi
