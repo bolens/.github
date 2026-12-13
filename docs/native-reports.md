@@ -10,7 +10,10 @@ emit bounded `NATIVE_REPORT_V1` lines using an immutable, checksum-verified copy
 of `scripts/native-reports.py pack`. The workflow name must match `--label` and
 source IDs must come from the native job. Owners update helper pins through PRs.
 
-Packets contain opaque XML, JSON, text, logs, PNG or HTML. No XML/HTML is parsed,
+Packets contain opaque XML, JSON, text, logs, PNG, HTML, Markdown or ZIP.
+Nested trace archives are never extracted. Packets are capped at 32 MiB compressed
+and 96 MiB decoded manifests; each API response is capped at 64 MiB, with a
+256 MiB invocation transfer budget. No XML/HTML is parsed,
 rendered or executed. Reports remain untrusted downloaded files. A server-bound
 index preserves the actual pipeline status and file hashes; `complete` means a
 packet was present for every workflow, not that tests passed. Legacy/canceled

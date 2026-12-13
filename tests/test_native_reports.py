@@ -36,6 +36,14 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(result['results.xml'], (self.root / 'results.xml').read_bytes())
         self.assertEqual(result['summary.json'], b'{"failed":1}')
 
+    def test_trace_archives_and_markdown_stay_opaque(self):
+        (self.root / 'trace.zip').write_bytes(b'PK\x03\x04opaque untrusted trace bytes')
+        (self.root / 'error-context.md').write_text('Failure context only.\n')
+        lines = MODULE.pack(self.root, 39, 93, REVISION, SOURCE['label'])
+        files = MODULE.unpack(lines, SOURCE)
+        self.assertEqual(files['trace.zip'], b'PK\x03\x04opaque untrusted trace bytes')
+        self.assertEqual(files['error-context.md'], b'Failure context only.\n')
+
     def test_source_spoofing_and_boolean_identities_fail(self):
         for field, value in [('repo', 41), ('pipeline', 94), ('revision', 'b' * 40), ('label', 'other')]:
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -131,7 +139,7 @@ class CollectionTests(unittest.TestCase):
 
     def test_missing_reports_remain_explicit(self):
         client, responses = self.fixture()
-        responses['/api/repos/39/logs/93/12'] = []
+        responses['/api/repos/39/logs/93/12'] = None
         rows = MODULE.collect(39, self.root / 'output', {}, client)
         self.assertFalse(rows[0]['complete'])
         self.assertEqual(rows[0]['workflows'], [])
@@ -281,6 +289,31 @@ class CollectionTests(unittest.TestCase):
             rows = MODULE.collect(39, self.root / str(reverse), state, client)
             self.assertFalse(rows[0]['complete'])
             self.assertEqual(state['39']['processed'], ['93:' + REVISION])
+
+    def test_oversized_responses_are_charged_to_transfer_budget(self):
+        class Headers:
+            def get_content_type(self):
+                return 'application/json'
+        class Response:
+            headers = Headers()
+            reads = []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def read(self, count):
+                self.reads.append(count)
+                return b'x' * count
+        client = MODULE.Client()
+        with patch.object(client.opener, 'open', return_value=Response()), \
+                patch.object(MODULE, 'MAX_API_RESPONSE', 16), patch.object(MODULE, 'MAX_API_TRANSFER', 24):
+            with self.assertRaises(MODULE.OversizedResponse):
+                client.get('/api/repos/39/logs/93/12')
+            self.assertEqual(client.bytes, 17)
+            with self.assertRaises(MODULE.BudgetExhausted):
+                client.get('/api/repos/39/logs/93/13')
+            self.assertEqual(client.bytes, 25)
+            self.assertEqual(Response.reads, [17, 8])
 
     def test_no_redirects(self):
         with self.assertRaises(ValueError):
