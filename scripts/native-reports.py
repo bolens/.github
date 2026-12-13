@@ -222,7 +222,12 @@ class Client:
         return json.loads(raw)
 
 
-def collect(repo, output, state, client=None, now=None, output_budget=None):
+def collect(repo, output, state, client=None, now=None, output_budget=None, labels=None):
+    if labels is not None:
+        if (not isinstance(labels, (list, tuple, set)) or not 0 < len(labels) <= 64
+                or any(not isinstance(label, str) or not LABEL.fullmatch(label) for label in labels)):
+            raise ValueError('Invalid selected workflow labels')
+        labels = sorted(set(labels))
     client = client or Client()
     output_budget = output_budget if output_budget is not None else {"bytes": 0, "files": 0}
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -233,8 +238,12 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
         raise ValueError('Repository allowlist/visibility mismatch')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    checkpoint = state.get(str(repo), {'processed': [], 'page': 1})
-    if (not isinstance(checkpoint, dict) or set(checkpoint) != {'processed', 'page'}
+    initial = {'processed': [], 'page': 1}
+    if labels is not None:
+        initial['labels'] = labels
+    checkpoint = state.get(str(repo), initial)
+    if (not isinstance(checkpoint, dict) or set(checkpoint) != set(initial)
+            or (labels is not None and checkpoint.get('labels') != labels)
             or not isinstance(checkpoint['processed'], list) or not integer(checkpoint['page'])):
         raise ValueError('Invalid collection checkpoint')
     collected_order = checkpoint['processed'][:]
@@ -242,6 +251,8 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
     page = checkpoint['page']
     def save(next_page):
         state[str(repo)] = {'processed': collected_order[-5000:], 'page': next_page}
+        if labels is not None:
+            state[str(repo)]['labels'] = labels
     if len(processed) > 5000 or any(not isinstance(k, str) or not re.fullmatch(r'\d+:[a-f0-9]{40}', k) for k in processed):
         raise ValueError('Invalid collection state')
     records = []
@@ -283,6 +294,13 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
                     workflows = detail.get('workflows')
                     if not isinstance(workflows, list) or len(workflows) > 64:
                         raise ValueError('Invalid workflow inventory')
+                    if labels is not None:
+                        if any(not isinstance(w, dict) or not isinstance(w.get('name'), str)
+                               or not LABEL.fullmatch(w['name']) for w in workflows):
+                            raise ValueError('Invalid workflow identity')
+                        workflows = [w for w in workflows if w['name'] in labels]
+                        record['complete'] = bool(workflows)
+                        record['selected_labels'] = labels
                     pipeline_bytes = getattr(client, 'bytes', 0)
                     oversized = sum(len(w.get('children', [])) for w in workflows) > 192
                     if oversized:
@@ -356,6 +374,7 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
                                 with target.open('xb') as stream:
                                     stream.write(data)
                             record['workflows'].append({'name': label, 'step': step_id,
+                                'status': workflow.get('state'),
                                 'files': {name: sha(data) for name, data in files.items()}})
                         if not found:
                             record['complete'] = False
@@ -399,6 +418,7 @@ def main():
     collector.add_argument('--output', type=Path, required=True)
     collector.add_argument('--state', type=Path, required=True)
     collector.add_argument('--next-state', type=Path, required=True)
+    collector.add_argument('--label', action='append', help='Select workflows; uses a separately bound checkpoint')
     args = parser.parse_args()
     try:
         if args.action == 'pack':
@@ -412,7 +432,7 @@ def main():
             output_budget = {"bytes": 0, "files": 0}
             for repo in args.repo:
                 try:
-                    records.extend(collect(repo, args.output, state, client, output_budget=output_budget))
+                    records.extend(collect(repo, args.output, state, client, output_budget=output_budget, labels=args.label))
                 except BudgetExhausted:
                     break
             (args.output / 'collection-summary.json').write_text(json.dumps({'records': records}, indent=2) + '\n')

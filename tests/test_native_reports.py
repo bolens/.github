@@ -127,6 +127,33 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(len(retry), 1)
         self.assertEqual(MODULE.collect(39, self.root / 'skipped', state, client), [])
 
+    def test_selected_workflow_never_downloads_unselected_logs(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/pipelines/93']['workflows'].append(
+            {'name': 'unselected', 'children': [{'id': 999}]})
+        responses['/api/repos/39/pipelines/93']['workflows'][0]['state'] = 'failure'
+        state = {}
+        rows = MODULE.collect(39, self.root / 'selected', state, client, labels=[SOURCE['label']])
+        self.assertTrue(rows[0]['complete'])
+        self.assertEqual([w['name'] for w in rows[0]['workflows']], [SOURCE['label']])
+        self.assertEqual(rows[0]['workflows'][0]['status'], 'failure')
+        self.assertEqual(state['39']['labels'], [SOURCE['label']])
+        self.assertEqual(rows[0]['selected_labels'], [SOURCE['label']])
+        # Scope changes cannot silently reuse checkpoints and lose evidence.
+        with self.assertRaises(ValueError):
+            MODULE.collect(39, self.root / 'unfiltered-state', state, client)
+        with self.assertRaises(ValueError):
+            MODULE.collect(39, self.root / 'changed-selection', state, client, labels=['different'])
+
+    def test_empty_selection_preserves_explicit_incomplete_metadata_without_logs(self):
+        client, _ = self.fixture()
+        rows = MODULE.collect(39, self.root / 'not-selected', {}, client, labels=['absent'])
+        self.assertFalse(rows[0]['complete'])
+        self.assertEqual(rows[0]['workflows'], [])
+        for labels in ([], '../escape', ['../escape']):
+            with self.subTest(labels=labels), self.assertRaises(ValueError):
+                MODULE.collect(39, self.root / 'bad-selection', {}, client, labels=labels)
+
     def test_wrong_forge_and_step_ids_are_rejected(self):
         client, responses = self.fixture()
         responses['/api/repos/39']['forge_id'] = 1

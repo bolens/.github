@@ -69,3 +69,10 @@ image updates. Editor changes select the hosted development gate, which builds
 the actual devcontainer Dockerfile and executes its post-create smoke as a
 non-root user with no network, capabilities, or writable image filesystem.
 This is separate from the Nix-generated Docker development image.
+
+Native metrics additionally retain their original 90-day artifact window. Scoped
+consumers may use `native-reports.py collect --label WORKFLOW` to avoid downloading
+unrelated logs. Use a separate checkpoint: its label selection is recorded and
+cannot be reused by a different selection or the unfiltered collector. Filtering
+changes no forge/repository binding, report integrity checks, or resource limits.
+The collector never parses or executes SARIF, review diagnostics or ZIP payloads.

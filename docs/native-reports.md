@@ -60,3 +60,18 @@ credential. History publication uses a separate default-branch-only job; the mai
 collector retains its read-only permissions. The history branch contains data only,
 so it does not trigger application checks or change protected main. Repair a failed
 publisher and rerun the workflow; failed runs do not become successful state owners.
+
+## Scoped consumers
+
+`collect --label WORKFLOW` downloads only the selected existing workflows. Its
+index includes `selected_labels`; `complete` then means every selected workflow
+present in that pipeline emitted a valid packet. An absent selection remains
+explicitly incomplete. The index retains overall pipeline status and each
+emitting workflow's server status separately. Packet validity never implies
+successful execution. Checkpoints bind the exact selection and cannot be reused
+by another selection or the default unfiltered collector.
+
+The 90-day metrics artifact also retains authoritative report indexes, preserving
+source identity, execution outcomes and file hashes after the ordinary 14-day
+artifact expires. Other pipeline indexes may be retained alongside these metrics;
+no report payload is executed or semantically parsed.
