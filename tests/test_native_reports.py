@@ -290,6 +290,31 @@ class CollectionTests(unittest.TestCase):
             self.assertFalse(rows[0]['complete'])
             self.assertEqual(state['39']['processed'], ['93:' + REVISION])
 
+    def test_oversized_responses_are_charged_to_transfer_budget(self):
+        class Headers:
+            def get_content_type(self):
+                return 'application/json'
+        class Response:
+            headers = Headers()
+            reads = []
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def read(self, count):
+                self.reads.append(count)
+                return b'x' * count
+        client = MODULE.Client()
+        with patch.object(client.opener, 'open', return_value=Response()), \
+                patch.object(MODULE, 'MAX_API_RESPONSE', 16), patch.object(MODULE, 'MAX_API_TRANSFER', 24):
+            with self.assertRaises(MODULE.OversizedResponse):
+                client.get('/api/repos/39/logs/93/12')
+            self.assertEqual(client.bytes, 17)
+            with self.assertRaises(MODULE.BudgetExhausted):
+                client.get('/api/repos/39/logs/93/13')
+            self.assertEqual(client.bytes, 25)
+            self.assertEqual(Response.reads, [17, 8])
+
     def test_no_redirects(self):
         with self.assertRaises(ValueError):
             MODULE.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.invalid')
