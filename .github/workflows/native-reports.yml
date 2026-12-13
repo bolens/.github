@@ -55,3 +55,34 @@ jobs:
           path: ${{ runner.temp }}/next-state.json
           retention-days: 90
           if-no-files-found: error
+
+  history:
+    needs: collect
+    if: github.ref == 'refs/heads/main' && github.repository == 'bolens/.github'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Download this successful collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "native-reports-$GITHUB_RUN_ID" \
+            --dir "$RUNNER_TEMP/native-history-reports"
+      - name: Publish opaque monthly history from verified main reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/publish-native-history.py \
+            --root "$RUNNER_TEMP/native-history-reports" \
+            --repo 41 --forge 1 --label css-wallace-monthly \
+            --branch native-history/asking-css \
+            --file metrics/css-wallace-history.json \
+            --file metrics/css-wallace-report.md
