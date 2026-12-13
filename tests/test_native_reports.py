@@ -131,7 +131,7 @@ class CollectionTests(unittest.TestCase):
 
     def test_missing_reports_remain_explicit(self):
         client, responses = self.fixture()
-        responses['/api/repos/39/logs/93/12'] = []
+        responses['/api/repos/39/logs/93/12'] = None
         rows = MODULE.collect(39, self.root / 'output', {}, client)
         self.assertFalse(rows[0]['complete'])
         self.assertEqual(rows[0]['workflows'], [])

@@ -306,6 +306,8 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
                                 record['complete'] = False
                                 record['quarantine'] = 'single log response exceeds limit'
                                 continue
+                            if logs is None:
+                                logs = []  # Go's nil log slice for a skipped step.
                             if not isinstance(logs, list) or len(logs) > 100000:
                                 raise ValueError('Invalid log schema')
                             lines, positions = [], set()
