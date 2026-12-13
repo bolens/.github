@@ -65,7 +65,7 @@ class PacketTests(unittest.TestCase):
             MODULE.unpack([MODULE.PREFIX + json.dumps(packet)], SOURCE)
 
     def test_path_traversal_drive_unc_and_control_paths_fail(self):
-        for name in ['../a.xml', '/a.xml', 'C:/a.xml', '\\\\server\\a.xml', 'a\\b.xml', 'a//b.xml', 'a\x00.xml', 'run.sh']:
+        for name in ['../a.xml', '/a.xml', 'C:/a.xml', '\\\\server\\a.xml', 'a\\b.xml', 'a//b.xml', 'a\x00.xml', 'run.sh', '.hidden.xml', 'nested/.hidden.json', 'a?.xml', 'CON.txt', 'dir./r.xml']:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 MODULE.safe_path(name)
 
@@ -228,6 +228,36 @@ class CollectionTests(unittest.TestCase):
         MODULE.collect(39, self.root / 'late', state, client)
         self.assertEqual(len(state['39']['processed']), 5000)
         self.assertEqual(state['39']['processed'][-1], '93:' + REVISION)
+
+    def test_oversized_pipeline_is_quarantined_and_checkpointed(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/pipelines/93']['workflows'] = [
+            {'name': f'flow-{n}', 'children': [{'id': i + 1} for i in range(64)]} for n in range(4)]
+        state = {}
+        rows = MODULE.collect(39, self.root / 'oversized', state, client)
+        self.assertFalse(rows[0]['complete'])
+        self.assertIn('quarantine', rows[0])
+        self.assertEqual(state['39']['processed'], ['93:' + REVISION])
+
+    def test_output_budget_and_empty_workflows_remain_incomplete(self):
+        client, responses = self.fixture()
+        with patch.object(MODULE, 'MAX_OUTPUT_BYTES', 1):
+            rows = MODULE.collect(39, self.root / 'output-limit', {}, client)
+        self.assertFalse(rows[0]['complete'])
+        self.assertEqual(rows[0]['workflows'], [])
+        responses['/api/repos/39/pipelines/93']['workflows'] = []
+        self.assertFalse(MODULE.collect(39, self.root / 'empty', {}, client)[0]['complete'])
+
+    def test_single_oversized_log_is_quarantined(self):
+        client, _ = self.fixture()
+        class TooLarge:
+            def get(self, path):
+                if '/logs/' in path:
+                    raise MODULE.OversizedResponse('fixture')
+                return client.get(path)
+        rows = MODULE.collect(39, self.root / 'log-limit', {}, TooLarge())
+        self.assertFalse(rows[0]['complete'])
+        self.assertIn('quarantine', rows[0])
 
     def test_no_redirects(self):
         with self.assertRaises(ValueError):

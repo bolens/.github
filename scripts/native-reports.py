@@ -25,6 +25,8 @@ MAX_COMPRESSED = 8 * 1024 * 1024
 MAX_RAW = 96 * 1024 * 1024
 MAX_FILES = 512
 MAX_PIPELINES = 10
+MAX_OUTPUT_BYTES = 128 * 1024 * 1024
+MAX_OUTPUT_FILES = 4096
 MAX_FILE = 32 * 1024 * 1024
 CHUNK = 24000
 SUFFIXES = {'.xml', '.json', '.txt', '.log', '.png', '.html'}
@@ -46,7 +48,8 @@ def safe_path(name):
         raise ValueError('Invalid report path')
     path = PurePosixPath(name)
     if (path.is_absolute() or path.as_posix() != name or any(p in {'.', '..'} for p in path.parts)
-            or '\\' in name or ':' in name or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)
+            or any(p.startswith('.') or p.endswith(('.', ' ')) or re.fullmatch(r'(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?', p, re.I) for p in path.parts)
+            or any(c in name for c in '\\:<>\"|?*') or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)
             or path.suffix.lower() not in SUFFIXES):
         raise ValueError('Unsafe report path')
     return name
@@ -176,6 +179,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError('Report API redirect refused')
 
 
+class OversizedResponse(ValueError):
+    pass
+
+
 class BudgetExhausted(ValueError):
     pass
 
@@ -199,14 +206,17 @@ class Client:
             if response.headers.get_content_type() != 'application/json':
                 raise ValueError('Report API returned non-JSON content')
             raw = response.read(32 * 1024 * 1024 + 1)
+        if len(raw) > 32 * 1024 * 1024:
+            raise OversizedResponse('Single report API response exceeds limit')
         self.bytes += len(raw)
-        if len(raw) > 32 * 1024 * 1024 or self.bytes > 128 * 1024 * 1024:
+        if self.bytes > 128 * 1024 * 1024:
             raise BudgetExhausted('Report API response budget exceeded')
         return json.loads(raw)
 
 
-def collect(repo, output, state, client=None, now=None):
+def collect(repo, output, state, client=None, now=None, output_budget=None):
     client = client or Client()
+    output_budget = output_budget if output_budget is not None else {"bytes": 0, "files": 0}
     now = now or dt.datetime.now(dt.timezone.utc)
     forge, full_name = REPOS[repo]
     metadata = client.get(f'/api/repos/{repo}')
@@ -255,15 +265,21 @@ def collect(repo, output, state, client=None, now=None):
             detail = client.get(f'/api/repos/{repo}/pipelines/{number}')
             if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'declined', 'skipped'}:
                 raise ValueError('Pipeline changed during collection')
+            budget_start = output_budget.copy()
             try:
                 with tempfile.TemporaryDirectory(prefix='native-reports-') as scratch:
                     directory = Path(scratch)
                     record = {'repo': repo, 'forge': forge, 'pipeline': number, 'revision': revision,
                               'status': detail.get('status'), 'event': detail.get('event'), 'ref': detail.get('ref'),
-                              'workflows': [], 'complete': True}
+                              'workflows': [], 'complete': bool(detail.get('workflows'))}
                     workflows = detail.get('workflows')
                     if not isinstance(workflows, list) or len(workflows) > 64:
                         raise ValueError('Invalid workflow inventory')
+                    pipeline_bytes = getattr(client, 'bytes', 0)
+                    oversized = sum(len(w.get('children', [])) for w in workflows) > 192
+                    if oversized:
+                        record['complete'] = False
+                        record['quarantine'] = 'pipeline step budget exceeded'
                     for workflow in workflows:
                         label = workflow.get('name')
                         if not isinstance(label, str) or not LABEL.fullmatch(label):
@@ -276,7 +292,17 @@ def collect(repo, output, state, client=None, now=None):
                             step_id = step.get('id')
                             if not integer(step_id):
                                 raise ValueError('Invalid step identity')
-                            logs = client.get(f'/api/repos/{repo}/logs/{number}/{step_id}')
+                            if oversized or getattr(client, 'bytes', 0) - pipeline_bytes >= 32 * 1024 * 1024:
+                                record['complete'] = False
+                                record['quarantine'] = 'pipeline log budget exceeded'
+                                continue
+                            try:
+                                logs = client.get(f'/api/repos/{repo}/logs/{number}/{step_id}')
+                            except OversizedResponse:
+                                oversized = True
+                                record['complete'] = False
+                                record['quarantine'] = 'single log response exceeds limit'
+                                continue
                             if not isinstance(logs, list) or len(logs) > 100000:
                                 raise ValueError('Invalid log schema')
                             lines, positions = [], set()
@@ -302,6 +328,16 @@ def collect(repo, output, state, client=None, now=None):
                             if found:
                                 raise ValueError('Multiple report packets for one workflow')
                             found = True
+                            size = sum(len(data) for data in files.values())
+                            if output_budget['bytes'] + size > MAX_OUTPUT_BYTES or output_budget['files'] + len(files) > MAX_OUTPUT_FILES:
+                                if (output_budget['bytes'] - budget_start['bytes'] + size <= MAX_OUTPUT_BYTES
+                                        and output_budget['files'] - budget_start['files'] + len(files) <= MAX_OUTPUT_FILES):
+                                    raise BudgetExhausted('Decoded output batch boundary')
+                                record['complete'] = False
+                                record['quarantine'] = 'decoded output budget exceeded'
+                                continue
+                            output_budget['bytes'] += size
+                            output_budget['files'] += len(files)
                             for name, data in files.items():
                                 target = directory / label / name
                                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -317,6 +353,7 @@ def collect(repo, output, state, client=None, now=None):
                     # Staging and output may be on different filesystems.
                     shutil.copytree(directory, target)
             except BudgetExhausted:
+                output_budget.update(budget_start)
                 save(page)
                 return records
             records.append(record)
@@ -360,9 +397,10 @@ def main():
             if not isinstance(state, dict) or set(state) - {str(k) for k in REPOS}:
                 raise ValueError('Invalid collection state')
             client, records = Client(), []
+            output_budget = {"bytes": 0, "files": 0}
             for repo in args.repo:
                 try:
-                    records.extend(collect(repo, args.output, state, client))
+                    records.extend(collect(repo, args.output, state, client, output_budget=output_budget))
                 except BudgetExhausted:
                     break
             (args.output / 'collection-summary.json').write_text(json.dumps({'records': records}, indent=2) + '\n')

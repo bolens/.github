@@ -25,6 +25,9 @@ cycles through history; reaching a budget checkpoints completed records and
 retries the current page later. Invalid or truncated packets produce incomplete
 quarantine indexes without blocking other pipelines. Failed API authentication
 or source identity checks stop collection. Reports expire after 14 days; collection state expires after 90.
+Run-wide output is limited to 128 MiB and 4096 files. Individually oversized
+pipelines, unsupported artifact paths and empty workflow inventories remain
+explicitly incomplete; ordinary batch limits checkpoint and drain on later runs.
 No native job receives the collector's read-only GitHub token.
 
 Inspect **Native report retention** in this repository's Actions tab; download
