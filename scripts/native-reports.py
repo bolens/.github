@@ -312,9 +312,11 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
                             for entry in sorted(logs, key=lambda e: e.get('line', -1)):
                                 position = entry.get('line')
                                 if (entry.get('step_id') != step_id or not isinstance(position, int)
-                                        or isinstance(position, bool) or position in positions or not isinstance(entry.get('data'), str)):
+                                        or isinstance(position, bool) or position in positions or (entry.get('data') is not None and not isinstance(entry.get('data'), str))):
                                     raise ValueError('Log source/order mismatch')
                                 positions.add(position)
+                                if entry.get('data') is None:
+                                    continue  # Go's nil []byte encodes an empty log line as JSON null.
                                 raw = base64.b64decode(entry['data'], validate=True)
                                 # Ignore ordinary log data; it is never printed or executed.
                                 for line in raw.decode('utf-8', errors='replace').splitlines():

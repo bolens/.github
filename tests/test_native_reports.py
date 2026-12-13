@@ -151,6 +151,7 @@ class CollectionTests(unittest.TestCase):
 
     def test_ordinary_log_commands_are_ignored(self):
         client, responses = self.fixture()
+        responses['/api/repos/39/logs/93/12'].append({'step_id': 12, 'line': 899, 'data': None})
         responses['/api/repos/39/logs/93/12'].append({'step_id': 12, 'line': 900,
             'data': base64.b64encode(b'::error::spoof\n$(touch /tmp/untrusted)\n').decode()})
         self.assertTrue(MODULE.collect(39, self.root / 'output', {}, client)[0]['complete'])
