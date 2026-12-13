@@ -36,6 +36,14 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(result['results.xml'], (self.root / 'results.xml').read_bytes())
         self.assertEqual(result['summary.json'], b'{"failed":1}')
 
+    def test_trace_archives_and_markdown_stay_opaque(self):
+        (self.root / 'trace.zip').write_bytes(b'PK\x03\x04opaque untrusted trace bytes')
+        (self.root / 'error-context.md').write_text('Failure context only.\n')
+        lines = MODULE.pack(self.root, 39, 93, REVISION, SOURCE['label'])
+        files = MODULE.unpack(lines, SOURCE)
+        self.assertEqual(files['trace.zip'], b'PK\x03\x04opaque untrusted trace bytes')
+        self.assertEqual(files['error-context.md'], b'Failure context only.\n')
+
     def test_source_spoofing_and_boolean_identities_fail(self):
         for field, value in [('repo', 41), ('pipeline', 94), ('revision', 'b' * 40), ('label', 'other')]:
             with self.subTest(field=field), self.assertRaises(ValueError):

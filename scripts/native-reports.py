@@ -21,7 +21,7 @@ import zlib
 PREFIX = 'NATIVE_REPORT_V1 '
 HOST = 'https://woodpecker.bolens.dev'
 REPOS = {39: (2, 'bolens/ps-profile'), 41: (1, 'bolens/asking-ng')}
-MAX_COMPRESSED = 8 * 1024 * 1024
+MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_RAW = 96 * 1024 * 1024
 MAX_FILES = 512
 MAX_PIPELINES = 10
@@ -29,7 +29,7 @@ MAX_OUTPUT_BYTES = 128 * 1024 * 1024
 MAX_OUTPUT_FILES = 4096
 MAX_FILE = 32 * 1024 * 1024
 CHUNK = 24000
-SUFFIXES = {'.xml', '.json', '.txt', '.log', '.png', '.html'}
+SUFFIXES = {'.xml', '.json', '.txt', '.log', '.png', '.html', '.md', '.zip'}
 SHA = re.compile(r'^[0-9a-f]{40}$')
 DIGEST = re.compile(r'^[0-9a-f]{64}$')
 LABEL = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$')
@@ -208,11 +208,11 @@ class Client:
         with self.opener.open(request, timeout=30) as response:
             if response.headers.get_content_type() != 'application/json':
                 raise ValueError('Report API returned non-JSON content')
-            raw = response.read(32 * 1024 * 1024 + 1)
-        if len(raw) > 32 * 1024 * 1024:
+            raw = response.read(64 * 1024 * 1024 + 1)
+        if len(raw) > 64 * 1024 * 1024:
             raise OversizedResponse('Single report API response exceeds limit')
         self.bytes += len(raw)
-        if self.bytes > 128 * 1024 * 1024:
+        if self.bytes > 256 * 1024 * 1024:
             raise BudgetExhausted('Report API response budget exceeded')
         return json.loads(raw)
 
@@ -295,7 +295,7 @@ def collect(repo, output, state, client=None, now=None, output_budget=None):
                             step_id = step.get('id')
                             if not integer(step_id):
                                 raise ValueError('Invalid step identity')
-                            if oversized or getattr(client, 'bytes', 0) - pipeline_bytes >= 32 * 1024 * 1024:
+                            if oversized or getattr(client, 'bytes', 0) - pipeline_bytes >= 64 * 1024 * 1024:
                                 record['complete'] = False
                                 record['quarantine'] = 'pipeline log budget exceeded'
                                 continue
