@@ -1,2 +1,5 @@
 # Normalize detected text while preserving binary contents.
 * text=auto eol=lf
+
+# Upstream diff context prefixes a tab-indented Go line with one space.
+scripts/patches/*.patch whitespace=-space-before-tab

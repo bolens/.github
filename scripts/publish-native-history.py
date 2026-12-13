@@ -13,8 +13,10 @@ LIMIT = 1024 * 1024
 
 
 def read_file(root, relative):
+    root = root.resolve()
     path = root / relative
-    if any(p.is_symlink() for p in [path, *path.parents]) or not path.resolve().is_relative_to(root.resolve()):
+    if (not path.resolve().is_relative_to(root)
+            or any(p.is_symlink() for p in [path, *path.parents] if p != root and p.is_relative_to(root))):
         raise ValueError('History path escapes its collection')
     if not path.is_file() or path.stat().st_size > LIMIT:
         raise ValueError('Missing or oversized history file')
@@ -39,7 +41,7 @@ def candidates(root, repo, forge, label, names):
             raise ValueError('Ambiguous history workflow')
         files = {}
         for name in names:
-            data = read_file(path.parent / label, name)
+            data = read_file(root, str((path.parent / label / name).relative_to(root)))
             if hashlib.sha256(data).hexdigest() != workflows[0]['files'].get(name):
                 raise ValueError('History checksum mismatch')
             files[name] = data

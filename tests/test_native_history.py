@@ -139,3 +139,20 @@ class HistoryTests(unittest.TestCase):
         manifest = next(json.loads(data) for data in payloads if b'generations' in data)
         self.assertEqual([source['pipeline'] for source in manifest['generations']], [5, 6])
         self.assertIn(self.data, payloads)
+
+    def test_trusted_collection_root_may_have_a_platform_symlink_parent(self):
+        self.fixture()
+        alias = self.root.with_name(self.root.name + '-alias')
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(alias.unlink)
+        selected = MODULE.candidates(alias, 41, 1, LABEL, [NAME])
+        self.assertEqual(selected[0][1][NAME], self.data)
+
+    def test_workflow_directory_symlink_inside_artifact_is_rejected(self):
+        directory, _ = self.fixture()
+        original = directory / LABEL
+        renamed = directory / 'renamed'
+        original.rename(renamed)
+        original.symlink_to(renamed, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.candidate()

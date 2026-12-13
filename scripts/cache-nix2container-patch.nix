@@ -1,5 +1,5 @@
 # Populate the same fixed-output store path as the nix2container Skopeo patch.
-# GitHub's commit.patch URL returns 503; its commit API serves the same patch.
+# Vendor the pinned upstream patch so fresh builders do not depend on GitHub API quotas.
 let
   lock = builtins.fromJSON (builtins.readFile ../devenv.lock);
   root = lock.nodes.${lock.root}.inputs;
@@ -10,8 +10,7 @@ let
 in
 pkgs.fetchpatch2 {
   name = "${revision}.patch";
-  url = "https://api.github.com/repos/nlewo/container-libs/commits/${revision}";
-  curlOptsList = [ "--header" "Accept: application/vnd.github.patch" ];
+  url = "file://${./patches/container-libs-21b053ac.patch}";
   hash = "sha256-pfwQh7FKWHY/xVAGMSvnjMOmkpMo9NG2HFZqhqZ1VN0=";
   postFetch = ''
     sed -i -e '/^index /d' -e '/^similarity index /d' -e '/^dissimilarity index /d' "$out"
