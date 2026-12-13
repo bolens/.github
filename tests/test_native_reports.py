@@ -222,6 +222,13 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(rows[0]['invalid_packets'], [{'workflow': SOURCE['label'], 'step': 12}])
         self.assertEqual(state['39']['processed'], ['93:' + REVISION])
 
+    def test_late_old_pipeline_is_kept_when_state_is_full(self):
+        client, _ = self.fixture()
+        state = {'39': {'processed': [str(n) + ':' + REVISION for n in range(1000, 6000)], 'page': 1}}
+        MODULE.collect(39, self.root / 'late', state, client)
+        self.assertEqual(len(state['39']['processed']), 5000)
+        self.assertEqual(state['39']['processed'][-1], '93:' + REVISION)
+
     def test_no_redirects(self):
         with self.assertRaises(ValueError):
             MODULE.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.invalid')

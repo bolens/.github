@@ -219,10 +219,11 @@ def collect(repo, output, state, client=None, now=None):
     if (not isinstance(checkpoint, dict) or set(checkpoint) != {'processed', 'page'}
             or not isinstance(checkpoint['processed'], list) or not integer(checkpoint['page'])):
         raise ValueError('Invalid collection checkpoint')
-    processed = set(checkpoint['processed'])
+    collected_order = checkpoint['processed'][:]
+    processed = set(collected_order)
     page = checkpoint['page']
     def save(next_page):
-        state[str(repo)] = {'processed': sorted(processed, key=lambda k: int(k.split(':')[0]))[-5000:], 'page': next_page}
+        state[str(repo)] = {'processed': collected_order[-5000:], 'page': next_page}
     if len(processed) > 5000 or any(not isinstance(k, str) or not re.fullmatch(r'\d+:[a-f0-9]{40}', k) for k in processed):
         raise ValueError('Invalid collection state')
     records = []
@@ -322,6 +323,7 @@ def collect(repo, output, state, client=None, now=None):
             # Metadata-only legacy/canceled runs remain explicit. Successful upload
             # of this output is required before the caller persists this state.
             processed.add(key)
+            collected_order.append(key)
             save(page)
             if len(records) >= MAX_PIPELINES:
                 save(page)
