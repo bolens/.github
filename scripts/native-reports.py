@@ -10,6 +10,8 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import shutil
+import tempfile
 import sys
 import time
 import urllib.parse
@@ -174,6 +176,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError('Report API redirect refused')
 
 
+class BudgetExhausted(ValueError):
+    pass
+
+
 class Client:
     def __init__(self):
         self.calls = 0
@@ -184,7 +190,7 @@ class Client:
     def get(self, path):
         self.calls += 1
         if self.calls > 250 or time.monotonic() > self.deadline:
-            raise ValueError('Report API request budget exceeded')
+            raise BudgetExhausted('Report API request budget exceeded')
         if not path.startswith('/api/') or '..' in path or '://' in path:
             raise ValueError('Invalid report API path')
         request = urllib.request.Request(HOST + path, headers={
@@ -195,7 +201,7 @@ class Client:
             raw = response.read(32 * 1024 * 1024 + 1)
         self.bytes += len(raw)
         if len(raw) > 32 * 1024 * 1024 or self.bytes > 128 * 1024 * 1024:
-            raise ValueError('Report API response budget exceeded')
+            raise BudgetExhausted('Report API response budget exceeded')
         return json.loads(raw)
 
 
@@ -209,16 +215,24 @@ def collect(repo, output, state, client=None, now=None):
         raise ValueError('Repository allowlist/visibility mismatch')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    processed = set(state.get(str(repo), []))
+    checkpoint = state.get(str(repo), {'processed': [], 'page': 1})
+    if (not isinstance(checkpoint, dict) or set(checkpoint) != {'processed', 'page'}
+            or not isinstance(checkpoint['processed'], list) or not integer(checkpoint['page'])):
+        raise ValueError('Invalid collection checkpoint')
+    processed = set(checkpoint['processed'])
+    page = checkpoint['page']
+    def save(next_page):
+        state[str(repo)] = {'processed': sorted(processed, key=lambda k: int(k.split(':')[0]))[-5000:], 'page': next_page}
     if len(processed) > 5000 or any(not isinstance(k, str) or not re.fullmatch(r'\d+:[a-f0-9]{40}', k) for k in processed):
         raise ValueError('Invalid collection state')
     records = []
     cutoff = int((now - dt.timedelta(days=14)).timestamp())
-    for page in range(1, 11):
+    for _ in range(10):
         pipelines = client.get(f'/api/repos/{repo}/pipelines?page={page}&perPage=50')
         if not isinstance(pipelines, list) or len(pipelines) > 50:
             raise ValueError('Invalid pipeline list')
         if not pipelines:
+            page = 1
             break
         for summary in pipelines:
             number, revision = summary.get('number'), summary.get('commit')
@@ -235,71 +249,88 @@ def collect(repo, output, state, client=None, now=None):
             if finished < cutoff or finished > int(now.timestamp()) - 120 or key in processed:
                 continue
             if len(records) >= MAX_PIPELINES:
-                state[str(repo)] = sorted(processed, key=lambda k: int(k.split(':')[0]))[-5000:]
+                save(page)
                 return records
             detail = client.get(f'/api/repos/{repo}/pipelines/{number}')
             if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'declined', 'skipped'}:
                 raise ValueError('Pipeline changed during collection')
-            directory = output / f'repo-{repo}' / f'{number}-{revision}'
-            directory.mkdir(parents=True, exist_ok=False)
-            record = {'repo': repo, 'forge': forge, 'pipeline': number, 'revision': revision,
-                      'status': detail.get('status'), 'event': detail.get('event'), 'ref': detail.get('ref'),
-                      'workflows': [], 'complete': True}
-            workflows = detail.get('workflows')
-            if not isinstance(workflows, list) or len(workflows) > 64:
-                raise ValueError('Invalid workflow inventory')
-            for workflow in workflows:
-                label = workflow.get('name')
-                if not isinstance(label, str) or not LABEL.fullmatch(label):
-                    raise ValueError('Invalid workflow identity')
-                children = workflow.get('children')
-                if not isinstance(children, list) or len(children) > 64:
-                    raise ValueError('Invalid step inventory')
-                found = False
-                for step in children:
-                    step_id = step.get('id')
-                    if not integer(step_id):
-                        raise ValueError('Invalid step identity')
-                    logs = client.get(f'/api/repos/{repo}/logs/{number}/{step_id}')
-                    if not isinstance(logs, list) or len(logs) > 100000:
-                        raise ValueError('Invalid log schema')
-                    lines, positions = [], set()
-                    for entry in sorted(logs, key=lambda e: e.get('line', -1)):
-                        position = entry.get('line')
-                        if (entry.get('step_id') != step_id or not isinstance(position, int)
-                                or isinstance(position, bool) or position in positions or not isinstance(entry.get('data'), str)):
-                            raise ValueError('Log source/order mismatch')
-                        positions.add(position)
-                        raw = base64.b64decode(entry['data'], validate=True)
-                        # Ignore ordinary log data; it is never printed or executed.
-                        for line in raw.decode('utf-8', errors='replace').splitlines():
-                            if line.startswith(PREFIX):
-                                lines.append(line)
-                    files = unpack(lines, identity(repo, number, revision, label))
-                    if files is None:
-                        continue
-                    if found:
-                        raise ValueError('Multiple report packets for one workflow')
-                    found = True
-                    for name, data in files.items():
-                        target = directory / label / name
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        with target.open('xb') as stream:
-                            stream.write(data)
-                    record['workflows'].append({'name': label, 'step': step_id,
-                        'files': {name: sha(data) for name, data in files.items()}})
-                if not found:
-                    record['complete'] = False
-            (directory / 'native-report-index.json').write_text(json.dumps(record, indent=2) + '\n')
+            try:
+                with tempfile.TemporaryDirectory(prefix='native-reports-') as scratch:
+                    directory = Path(scratch)
+                    record = {'repo': repo, 'forge': forge, 'pipeline': number, 'revision': revision,
+                              'status': detail.get('status'), 'event': detail.get('event'), 'ref': detail.get('ref'),
+                              'workflows': [], 'complete': True}
+                    workflows = detail.get('workflows')
+                    if not isinstance(workflows, list) or len(workflows) > 64:
+                        raise ValueError('Invalid workflow inventory')
+                    for workflow in workflows:
+                        label = workflow.get('name')
+                        if not isinstance(label, str) or not LABEL.fullmatch(label):
+                            raise ValueError('Invalid workflow identity')
+                        children = workflow.get('children')
+                        if not isinstance(children, list) or len(children) > 64:
+                            raise ValueError('Invalid step inventory')
+                        found = False
+                        for step in children:
+                            step_id = step.get('id')
+                            if not integer(step_id):
+                                raise ValueError('Invalid step identity')
+                            logs = client.get(f'/api/repos/{repo}/logs/{number}/{step_id}')
+                            if not isinstance(logs, list) or len(logs) > 100000:
+                                raise ValueError('Invalid log schema')
+                            lines, positions = [], set()
+                            for entry in sorted(logs, key=lambda e: e.get('line', -1)):
+                                position = entry.get('line')
+                                if (entry.get('step_id') != step_id or not isinstance(position, int)
+                                        or isinstance(position, bool) or position in positions or not isinstance(entry.get('data'), str)):
+                                    raise ValueError('Log source/order mismatch')
+                                positions.add(position)
+                                raw = base64.b64decode(entry['data'], validate=True)
+                                # Ignore ordinary log data; it is never printed or executed.
+                                for line in raw.decode('utf-8', errors='replace').splitlines():
+                                    if line.startswith(PREFIX):
+                                        lines.append(line)
+                            try:
+                                files = unpack(lines, identity(repo, number, revision, label))
+                            except (ValueError, KeyError, TypeError, AttributeError, binascii.Error, zlib.error):
+                                record['complete'] = False
+                                record.setdefault('invalid_packets', []).append({'workflow': label, 'step': step_id})
+                                continue
+                            if files is None:
+                                continue
+                            if found:
+                                raise ValueError('Multiple report packets for one workflow')
+                            found = True
+                            for name, data in files.items():
+                                target = directory / label / name
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                with target.open('xb') as stream:
+                                    stream.write(data)
+                            record['workflows'].append({'name': label, 'step': step_id,
+                                'files': {name: sha(data) for name, data in files.items()}})
+                        if not found:
+                            record['complete'] = False
+                    (directory / 'native-report-index.json').write_text(json.dumps(record, indent=2) + '\n')
+                    target = output / f'repo-{repo}' / f'{number}-{revision}'
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    # Staging and output may be on different filesystems.
+                    shutil.copytree(directory, target)
+            except BudgetExhausted:
+                save(page)
+                return records
             records.append(record)
             # Metadata-only legacy/canceled runs remain explicit. Successful upload
             # of this output is required before the caller persists this state.
             processed.add(key)
+            save(page)
+            if len(records) >= MAX_PIPELINES:
+                save(page)
+                return records
         if len(pipelines) < 50:
+            page = 1
             break
-    else:
-        raise ValueError('Pipeline pagination budget exhausted')
-    state[str(repo)] = sorted(processed, key=lambda k: int(k.split(':')[0]))[-5000:]
+        page += 1
+    save(page)
     return records
 
 
@@ -328,7 +359,10 @@ def main():
                 raise ValueError('Invalid collection state')
             client, records = Client(), []
             for repo in args.repo:
-                records.extend(collect(repo, args.output, state, client))
+                try:
+                    records.extend(collect(repo, args.output, state, client))
+                except BudgetExhausted:
+                    break
             (args.output / 'collection-summary.json').write_text(json.dumps({'records': records}, indent=2) + '\n')
             args.next_state.write_text(json.dumps(state, indent=2) + '\n')
             print(json.dumps({'collected': len(records), 'complete': sum(r['complete'] for r in records)}))

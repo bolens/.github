@@ -113,7 +113,7 @@ class CollectionTests(unittest.TestCase):
         rows = MODULE.collect(39, self.root / 'output', state, client)
         self.assertEqual(rows[0]['status'], 'failure')
         self.assertTrue(rows[0]['complete'])
-        self.assertEqual(state['39'], ['93:' + REVISION])
+        self.assertEqual(state['39']['processed'], ['93:' + REVISION])
         # A failed artifact upload can discard next-state and retry the same run.
         retry = MODULE.collect(39, self.root / 'retry', {}, client)
         self.assertEqual(len(retry), 1)
@@ -147,7 +147,7 @@ class CollectionTests(unittest.TestCase):
         responses['/api/repos/39/pipelines?page=1&perPage=50'][0]['finished'] = int(dt.datetime.now(dt.timezone.utc).timestamp())
         state = {}
         self.assertEqual(MODULE.collect(39, self.root / 'waiting', state, client), [])
-        self.assertEqual(state['39'], [])
+        self.assertEqual(state['39']['processed'], [])
 
     def test_ordinary_log_commands_are_ignored(self):
         client, responses = self.fixture()
@@ -170,6 +170,57 @@ class CollectionTests(unittest.TestCase):
         client = MODULE.Client()
         with patch.object(client.opener, 'open', return_value=Response()), self.assertRaises(ValueError):
             client.get('/api/repos/39')
+
+    def test_large_old_history_continues_then_wraps(self):
+        client, responses = self.fixture()
+        old = int(dt.datetime.now(dt.timezone.utc).timestamp()) - 15 * 86400
+        for page in range(1, 11):
+            responses[f'/api/repos/39/pipelines?page={page}&perPage=50'] = [
+                dict(number=1000 - page * 50 - i, commit=REVISION, created=old, finished=old)
+                for i in range(50)]
+        state = {}
+        self.assertEqual(MODULE.collect(39, self.root / 'old', state, client), [])
+        self.assertEqual(state['39']['page'], 11)
+        responses['/api/repos/39/pipelines?page=11&perPage=50'] = []
+        self.assertEqual(MODULE.collect(39, self.root / 'wrap', state, client), [])
+        self.assertEqual(state['39']['page'], 1)
+
+    def test_exact_batch_limit_saves_current_page(self):
+        client, _ = self.fixture()
+        state = {}
+        with patch.object(MODULE, 'MAX_PIPELINES', 1):
+            self.assertEqual(len(MODULE.collect(39, self.root / 'batch', state, client)), 1)
+        self.assertEqual(state['39']['page'], 1)
+        self.assertEqual(MODULE.collect(39, self.root / 'next', state, client), [])
+
+    def test_budget_boundary_preserves_completed_progress_only(self):
+        client, responses = self.fixture()
+        summary = dict(responses['/api/repos/39/pipelines?page=1&perPage=50'][0], number=92)
+        responses['/api/repos/39/pipelines?page=1&perPage=50'].append(summary)
+        responses['/api/repos/39/pipelines/92'] = dict(summary, workflows=[
+            {'name': 'older', 'children': [{'id': 13}]}])
+        class Limited:
+            def get(self, path):
+                if path == '/api/repos/39/logs/92/13':
+                    raise MODULE.BudgetExhausted('fixture limit')
+                return client.get(path)
+        state = {}
+        rows = MODULE.collect(39, self.root / 'budget', state, Limited())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(state['39']['processed'], ['93:' + REVISION])
+        self.assertFalse((self.root / 'budget' / 'repo-39' / ('92-' + REVISION)).exists())
+
+    def test_truncated_packet_is_quarantined_without_blocking_collection(self):
+        client, responses = self.fixture()
+        packet = json.loads(self.lines[0][len(MODULE.PREFIX):])
+        packet['parts'] += 1
+        responses['/api/repos/39/logs/93/12'][0]['data'] = base64.b64encode(
+            (MODULE.PREFIX + json.dumps(packet)).encode()).decode()
+        state = {}
+        rows = MODULE.collect(39, self.root / 'quarantine', state, client)
+        self.assertFalse(rows[0]['complete'])
+        self.assertEqual(rows[0]['invalid_packets'], [{'workflow': SOURCE['label'], 'step': 12}])
+        self.assertEqual(state['39']['processed'], ['93:' + REVISION])
 
     def test_no_redirects(self):
         with self.assertRaises(ValueError):

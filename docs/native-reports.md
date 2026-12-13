@@ -20,8 +20,11 @@ Completed pipelines settle for two minutes before collection. State records
 individual pipeline/commit pairs so out-of-order completion cannot skip a run.
 Only successful report uploads commit new state. Each run collects up to ten
 pipelines per source; a backlog drains in later scheduled runs. API calls, pages,
-time, bytes, decompression and output size are bounded and failures stop state
-advancement. Reports expire after 14 days; collection state expires after 90.
+time, bytes, decompression and output size are bounded. A persisted page cursor
+cycles through history; reaching a budget checkpoints completed records and
+retries the current page later. Invalid or truncated packets produce incomplete
+quarantine indexes without blocking other pipelines. Failed API authentication
+or source identity checks stop collection. Reports expire after 14 days; collection state expires after 90.
 No native job receives the collector's read-only GitHub token.
 
 Inspect **Native report retention** in this repository's Actions tab; download
