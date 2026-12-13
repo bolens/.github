@@ -1,0 +1,57 @@
+name: Native report retention
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: native-report-retention
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'bolens/.github'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Restore successful collection state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-state"
+          run_id=$(gh run list --workflow native-reports.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name native-report-state --dir "$RUNNER_TEMP/native-state"
+          fi
+      - name: Collect opaque public native reports
+        run: |
+          python3 scripts/native-reports.py collect --repo 39 --repo 41 \
+            --output "$RUNNER_TEMP/native-reports" \
+            --state "$RUNNER_TEMP/native-state/next-state.json" \
+            --next-state "$RUNNER_TEMP/next-state.json"
+      - name: Retain reports and authoritative pipeline metadata
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: native-reports-${{ github.run_id }}
+          path: ${{ runner.temp }}/native-reports
+          retention-days: 14
+          if-no-files-found: error
+      - name: Commit state after successful report upload
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: native-report-state
+          path: ${{ runner.temp }}/next-state.json
+          retention-days: 90
+          if-no-files-found: error

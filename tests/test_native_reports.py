@@ -1,0 +1,180 @@
+"""Source binding, bounded decoding and collection state for native reports."""
+import base64
+import datetime as dt
+import gzip
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location('native_reports', Path(__file__).resolve().parents[1] / 'scripts/native-reports.py')
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+REVISION = 'a' * 40
+SOURCE = MODULE.identity(39, 93, REVISION, 'pester-linux-01')
+
+
+class PacketTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'results.xml').write_bytes(b'<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')
+        (self.root / 'summary.json').write_text('{"failed":1}')
+        self.lines = MODULE.pack(self.root, **{k: SOURCE[k] for k in ('repo', 'pipeline', 'revision', 'label')})
+
+    def changed(self, mutate):
+        packets = [json.loads(line[len(MODULE.PREFIX):]) for line in self.lines]
+        for packet in packets:
+            mutate(packet)
+        return [MODULE.PREFIX + json.dumps(p) for p in packets]
+
+    def test_round_trip_keeps_xml_opaque_and_failed_test_data(self):
+        result = MODULE.unpack(list(reversed(self.lines)), SOURCE)
+        self.assertEqual(result['results.xml'], (self.root / 'results.xml').read_bytes())
+        self.assertEqual(result['summary.json'], b'{"failed":1}')
+
+    def test_source_spoofing_and_boolean_identities_fail(self):
+        for field, value in [('repo', 41), ('pipeline', 94), ('revision', 'b' * 40), ('label', 'other')]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                MODULE.unpack(self.changed(lambda p: p['source'].update({field: value})), SOURCE)
+        with self.assertRaises(ValueError):
+            MODULE.identity(39, True, REVISION, 'job')
+
+    def test_missing_duplicate_and_mixed_parts_fail(self):
+        with self.assertRaises(ValueError):
+            MODULE.unpack(self.lines + self.lines, SOURCE)
+        with self.assertRaises(ValueError):
+            MODULE.unpack(self.changed(lambda p: p.update(parts=p['parts'] + 1)), SOURCE)
+        with self.assertRaises(ValueError):
+            MODULE.unpack(self.changed(lambda p: p.update(data='!')), SOURCE)
+
+    def test_checksums_and_decompression_budget_fail_closed(self):
+        with self.assertRaises(ValueError):
+            MODULE.unpack(self.changed(lambda p: p.update(raw_sha256='0' * 64)), SOURCE)
+        with patch.object(MODULE, 'MAX_RAW', 10), self.assertRaises(ValueError):
+            MODULE.unpack(self.lines, SOURCE)
+
+    def test_trailing_gzip_members_are_rejected(self):
+        packet = json.loads(self.lines[0][len(MODULE.PREFIX):])
+        raw = base64.b64decode(packet['data']) + gzip.compress(b'junk')
+        packet.update(data=base64.b64encode(raw).decode(), size=len(raw), sha256=MODULE.sha(raw))
+        with self.assertRaises(ValueError):
+            MODULE.unpack([MODULE.PREFIX + json.dumps(packet)], SOURCE)
+
+    def test_path_traversal_drive_unc_and_control_paths_fail(self):
+        for name in ['../a.xml', '/a.xml', 'C:/a.xml', '\\\\server\\a.xml', 'a\\b.xml', 'a//b.xml', 'a\x00.xml', 'run.sh']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                MODULE.safe_path(name)
+
+    def test_symlinks_are_never_packed(self):
+        (self.root / 'link.xml').symlink_to(self.root / 'results.xml')
+        with self.assertRaises(ValueError):
+            MODULE.pack(self.root, 39, 93, REVISION, 'job')
+
+    def test_duplicate_and_case_colliding_paths_fail(self):
+        packet = json.loads(self.lines[0][len(MODULE.PREFIX):])
+        manifest = json.loads(gzip.decompress(base64.b64decode(packet['data'])))
+        first = manifest['files'][0]
+        manifest['files'].append(dict(first, path=first['path'].upper()))
+        raw = json.dumps(manifest).encode()
+        compressed = gzip.compress(raw)
+        packet.update(data=base64.b64encode(compressed).decode(), size=len(compressed), raw_size=len(raw),
+                      sha256=MODULE.sha(compressed), raw_sha256=MODULE.sha(raw))
+        with self.assertRaises(ValueError):
+            MODULE.unpack([MODULE.PREFIX + json.dumps(packet)], SOURCE)
+
+
+class CollectionTests(unittest.TestCase):
+    def setUp(self):
+        PacketTests.setUp(self)
+
+    def fixture(self):
+        packets = self.lines
+        stamp = int(dt.datetime.now(dt.timezone.utc).timestamp())
+        summary = dict(number=93, commit=REVISION, created=stamp - 120, finished=stamp - 180, status='failure')
+        detail = dict(summary, ref='refs/pull/7/head', event='pull_request', workflows=[
+            {'name': SOURCE['label'], 'children': [{'id': 12}]}])
+        logs = [{'step_id': 12, 'line': i, 'data': base64.b64encode((line + '\n').encode()).decode()}
+                for i, line in enumerate(packets)]
+        responses = {'/api/repos/39': {'id': 39, 'forge_id': 2, 'full_name': 'bolens/ps-profile', 'visibility': 'public'},
+                     '/api/repos/39/pipelines?page=1&perPage=50': [summary],
+                     '/api/repos/39/pipelines/93': detail, '/api/repos/39/logs/93/12': logs}
+        class Client:
+            def get(self, path):
+                return responses[path]
+        return Client(), responses
+
+    def test_failed_pipeline_collected_without_being_declared_success(self):
+        client, _ = self.fixture()
+        state = {}
+        rows = MODULE.collect(39, self.root / 'output', state, client)
+        self.assertEqual(rows[0]['status'], 'failure')
+        self.assertTrue(rows[0]['complete'])
+        self.assertEqual(state['39'], ['93:' + REVISION])
+        # A failed artifact upload can discard next-state and retry the same run.
+        retry = MODULE.collect(39, self.root / 'retry', {}, client)
+        self.assertEqual(len(retry), 1)
+        self.assertEqual(MODULE.collect(39, self.root / 'skipped', state, client), [])
+
+    def test_wrong_forge_and_step_ids_are_rejected(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39']['forge_id'] = 1
+        with self.assertRaises(ValueError):
+            MODULE.collect(39, self.root / 'forge', {}, client)
+        responses['/api/repos/39']['forge_id'] = 2
+        responses['/api/repos/39/logs/93/12'][0]['step_id'] = 99
+        with self.assertRaises(ValueError):
+            MODULE.collect(39, self.root / 'step', {}, client)
+
+    def test_missing_reports_remain_explicit(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/logs/93/12'] = []
+        rows = MODULE.collect(39, self.root / 'output', {}, client)
+        self.assertFalse(rows[0]['complete'])
+        self.assertEqual(rows[0]['workflows'], [])
+
+    def test_pipeline_identity_change_fails(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/pipelines/93']['commit'] = 'b' * 40
+        with self.assertRaises(ValueError):
+            MODULE.collect(39, self.root / 'output', {}, client)
+
+    def test_recent_completion_waits_for_logs(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/pipelines?page=1&perPage=50'][0]['finished'] = int(dt.datetime.now(dt.timezone.utc).timestamp())
+        state = {}
+        self.assertEqual(MODULE.collect(39, self.root / 'waiting', state, client), [])
+        self.assertEqual(state['39'], [])
+
+    def test_ordinary_log_commands_are_ignored(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/logs/93/12'].append({'step_id': 12, 'line': 900,
+            'data': base64.b64encode(b'::error::spoof\n$(touch /tmp/untrusted)\n').decode()})
+        self.assertTrue(MODULE.collect(39, self.root / 'output', {}, client)[0]['complete'])
+
+    def test_html_200_is_rejected(self):
+        class Headers:
+            def get_content_type(self):
+                return 'text/html'
+        class Response:
+            headers = Headers()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def read(self, count):
+                raise AssertionError('HTML must not be consumed as API data')
+        client = MODULE.Client()
+        with patch.object(client.opener, 'open', return_value=Response()), self.assertRaises(ValueError):
+            client.get('/api/repos/39')
+
+    def test_no_redirects(self):
+        with self.assertRaises(ValueError):
+            MODULE.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.invalid')
+
+
+if __name__ == '__main__':
+    unittest.main()
