@@ -42,14 +42,14 @@ jobs:
             --state "$RUNNER_TEMP/native-state/next-state.json" \
             --next-state "$RUNNER_TEMP/next-state.json"
       - name: Retain reports and authoritative pipeline metadata
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-reports-${{ github.run_id }}
           path: ${{ runner.temp }}/native-reports
           retention-days: 14
           if-no-files-found: error
       - name: Commit state after successful report upload
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-report-state
           path: ${{ runner.temp }}/next-state.json
