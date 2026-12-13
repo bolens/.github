@@ -22,7 +22,8 @@ This is a new opt-in interface and changes no existing reusable workflow caller.
   a passing run and a deliberately failed test fixture before retiring old owners.
 - Preserve selected monthly history beyond artifact expiry as a data-only branch.
   Accept only complete successful main cron/manual reports, verify file digests,
-  publish one atomic Git tree, retain prior commits and never force or roll back.
+  append every verified generation in one atomic Git tree, retain prior commits
+  and never force or replace an existing generation. Preserve late older reports.
 - Keep publication credentials in a separate trusted default-branch job. Neither
   report content nor consumer scripts execute there. Policy paths come from the
   reviewed workflow; consumers restore public immutable snapshots without credentials.

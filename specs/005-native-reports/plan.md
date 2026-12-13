@@ -20,6 +20,9 @@ is not the application. Private repositories are unsupported.
 The optional history job downloads only its own successful collection artifact.
 Its separate contents-write credential reaches only the trusted generic publisher.
 Workflow policy selects source41/forge1, the CSS monthly label and two metric paths.
-The publisher copies bounded opaque bytes into a data-only Git tree with a source
-manifest. An atomic non-forced ref update preserves older snapshots and rejects
-concurrent rollback. It never runs consumer code or parses metric payloads.
+The publisher appends each bounded opaque generation under an immutable
+`pipeline-revision` path, retaining the previous tree and an authoritative catalog.
+An atomic non-forced ref update preserves late and overlapping snapshots and
+rejects concurrent sibling updates. It never runs consumer code or parses metric
+payloads. The catalog fails closed at 500 generations or 1 MiB; explicit
+compaction is required instead of silently discarding history.

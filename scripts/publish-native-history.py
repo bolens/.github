@@ -21,8 +21,8 @@ def read_file(root, relative):
     return path.read_bytes()
 
 
-def candidate(root, repo, forge, label, names):
-    selected = None
+def candidates(root, repo, forge, label, names):
+    selected = []
     for path in (root / f'repo-{repo}').glob('*/native-report-index.json'):
         index = json.loads(read_file(root, str(path.relative_to(root))))
         if (index.get('repo') != repo or index.get('forge') != forge
@@ -46,9 +46,8 @@ def candidate(root, repo, forge, label, names):
         source = {k: index[k] for k in ('repo', 'forge', 'pipeline', 'revision', 'event', 'ref')}
         source['label'] = label
         source['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
-        if selected is None or number > selected[0]['pipeline']:
-            selected = source, files
-    return selected
+        selected.append((source, files))
+    return sorted(selected, key=lambda item: item[0]['pipeline'])
 
 
 def api(method, path, body=None, missing=False):
@@ -64,29 +63,57 @@ def api(method, path, body=None, missing=False):
     return json.loads(result.stdout)
 
 
-def publish(source, files, branch):
+def publish(selected, branch):
     ref = api('GET', 'git/ref/heads/' + branch, missing=True)
     parent = ref['object']['sha'] if ref else None
+    identity = {k: selected[0][0][k] for k in ('repo', 'forge', 'label')}
+    manifest = dict(identity, version=1, generations=[])
+    base = None
     if parent:
         previous = api('GET', 'contents/native-source.json?ref=' + parent)
         if previous.get('size', LIMIT + 1) > LIMIT:
             raise ValueError('Invalid previous history manifest')
-        previous = json.loads(base64.b64decode(previous['content']))
-        if any(previous.get(k) != source[k] for k in ('repo', 'forge', 'label')):
+        manifest = json.loads(base64.b64decode(previous['content']))
+        if (manifest.get('version') != 1 or any(manifest.get(k) != v for k, v in identity.items())
+                or not isinstance(manifest.get('generations'), list) or len(manifest['generations']) > 500):
             raise ValueError('Previous history identity differs')
-        if type(previous.get('pipeline')) is not int:
+        base = api('GET', 'git/commits/' + parent)['tree']['sha']
+    existing = {}
+    for source in manifest['generations']:
+        if (type(source.get('pipeline')) is not int or source['pipeline'] < 1
+                or not re.fullmatch('[0-9a-f]{40}', source.get('revision', ''))):
             raise ValueError('Invalid previous history generation')
-        if previous['pipeline'] >= source['pipeline']:
-            return False
-    payload = dict(files)
-    payload['native-source.json'] = (json.dumps(source, indent=2) + '\n').encode()
+        if source['pipeline'] in existing:
+            raise ValueError('Duplicate previous history generation')
+        existing[source['pipeline']] = source
+    payload = {}
+    for source, files in selected:
+        number = source['pipeline']
+        if number in existing:
+            if existing[number] != source:
+                raise ValueError('History generation changed; refusing replacement')
+            continue
+        existing[number] = source
+        for name, data in files.items():
+            payload[f"snapshots/{number}-{source['revision']}/{name}"] = data
+    if not payload:
+        return False
+    if len(existing) > 500:
+        raise ValueError('History catalog needs explicit compaction; no generations discarded')
+    manifest['generations'] = [existing[number] for number in sorted(existing)]
+    payload['native-source.json'] = (json.dumps(manifest, indent=2) + '\n').encode()
+    if len(payload['native-source.json']) > LIMIT:
+        raise ValueError('History catalog exceeds budget')
     tree = []
     for name, data in payload.items():
         blob = api('POST', 'git/blobs', {'content': base64.b64encode(data).decode(), 'encoding': 'base64'})
         tree.append({'path': name, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
-    tree = api('POST', 'git/trees', {'tree': tree})
+    tree_body = {'tree': tree}
+    if base:
+        tree_body['base_tree'] = base
+    tree = api('POST', 'git/trees', tree_body)
     commit = api('POST', 'git/commits', {
-        'message': f"chore(metrics): retain native pipeline {source['pipeline']}",
+        'message': f"chore(metrics): retain native history through pipeline {max(existing)}",
         'tree': tree['sha'], 'parents': [parent] if parent else []})
     if parent:
         api('PATCH', 'git/refs/heads/' + branch, {'sha': commit['sha'], 'force': False})
@@ -109,9 +136,9 @@ def main():
     if (len(set(args.file)) != len(args.file) or len(args.file) > 8
             or any(not re.fullmatch(r'metrics/[a-z0-9-]+\.(json|md)', name) for name in args.file)):
         parser.error('Expected unique, bounded metric report paths')
-    selected = candidate(args.root, args.repo, args.forge, args.label, args.file)
+    selected = candidates(args.root, args.repo, args.forge, args.label, args.file)
     if selected:
-        print('Native history published' if publish(*selected, args.branch) else 'Native history already current')
+        print('Native history published' if publish(selected, args.branch) else 'Native history already current')
     else:
         print('No successful main history report in this collection')
 
