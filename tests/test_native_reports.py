@@ -259,6 +259,28 @@ class CollectionTests(unittest.TestCase):
         self.assertFalse(rows[0]['complete'])
         self.assertIn('quarantine', rows[0])
 
+    def test_file_directory_collision_is_quarantined(self):
+        for reverse in (False, True):
+            client, responses = self.fixture()
+            packet = json.loads(self.lines[0][len(MODULE.PREFIX):])
+            manifest = json.loads(gzip.decompress(base64.b64decode(packet['data'])))
+            entry = manifest['files'][0]
+            manifest['files'] = [dict(entry, path='a.xml'), dict(entry, path='a.xml/b.xml')]
+            if reverse:
+                manifest['files'].reverse()
+            raw = json.dumps(manifest).encode()
+            compressed = gzip.compress(raw)
+            packet.update(data=base64.b64encode(compressed).decode(), size=len(compressed), raw_size=len(raw),
+                          sha256=MODULE.sha(compressed), raw_sha256=MODULE.sha(raw))
+            line = MODULE.PREFIX + json.dumps(packet)
+            with self.assertRaises(ValueError):
+                MODULE.unpack([line], SOURCE)
+            responses['/api/repos/39/logs/93/12'][0]['data'] = base64.b64encode(line.encode()).decode()
+            state = {}
+            rows = MODULE.collect(39, self.root / str(reverse), state, client)
+            self.assertFalse(rows[0]['complete'])
+            self.assertEqual(state['39']['processed'], ['93:' + REVISION])
+
     def test_no_redirects(self):
         with self.assertRaises(ValueError):
             MODULE.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.invalid')

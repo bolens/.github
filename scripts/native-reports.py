@@ -171,6 +171,9 @@ def unpack(lines, expected):
         if len(data) != entry['size'] or total > MAX_RAW // 2 or sha(data) != entry['sha256']:
             raise ValueError('Report file integrity failure')
         result[name] = data
+    for name in result:
+        if any(parent.as_posix().casefold() in seen for parent in PurePosixPath(name).parents if parent.as_posix() != '.'):
+            raise ValueError('Report file/directory path collision')
     return result
 
 
