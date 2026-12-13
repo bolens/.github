@@ -54,3 +54,5 @@ runtime proof. A topic without an implementation stays explicitly unimplemented.
 - [Editor setup](../.vscode/README.md)
 
 - [Woodpecker validation transition](woodpecker-transition.md)
+
+- [Native CI report retention](native-reports.md) owns public test evidence transport.

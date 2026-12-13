@@ -10,3 +10,5 @@ Installation validation alone does not establish feature completion.
 - [Development environments](003-development-environments/spec.md): repository-local tooling and container validation.
 
 - [Woodpecker Linux validation](004-woodpecker-validation/spec.md) - planned native CI transition.
+
+- [Native report retention](005-native-reports/spec.md): bounded public CI evidence transport.
