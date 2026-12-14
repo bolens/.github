@@ -27,3 +27,16 @@ This is a new opt-in interface and changes no existing reusable workflow caller.
 - Keep publication credentials in a separate trusted default-branch job. Neither
   report content nor consumer scripts execute there. Policy paths come from the
   reviewed workflow; consumers restore public immutable snapshots without credentials.
+
+## Scoped consumers and metric retention
+
+Allow a trusted consumer to select explicit workflow labels before log downloads.
+Bind checkpoints to the exact selection and reject cross-scope reuse; the existing
+unfiltered interface and checkpoint schema remain unchanged. Preserve complete
+server identities, failed outcomes and all existing resource budgets.
+
+Keep native metric packets in a separate 90-day artifact, matching their former
+retention window. Other report artifacts retain the existing 14-day policy.
+SARIF or review publication belongs to a separately reviewed consumer in its own
+repository with narrowly scoped publication permissions; the collector continues
+to treat every report, including nested ZIP files, as opaque bytes.

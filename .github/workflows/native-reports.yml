@@ -48,6 +48,15 @@ jobs:
           path: ${{ runner.temp }}/native-reports
           retention-days: 14
           if-no-files-found: error
+      - name: Retain native metrics with their original history window
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-metrics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/native-reports/repo-39/**/metrics/**
+            ${{ runner.temp }}/native-reports/repo-39/**/native-report-index.json
+          retention-days: 90
+          if-no-files-found: ignore
       - name: Commit state after successful report upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
