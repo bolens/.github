@@ -14,9 +14,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 language=${1:?Specify actions, javascript or python}
 case "$language" in
- actions) digest=fd7915e9f242d823de40fafed58f49816dba8e5a8f443191924eaf9c792f6655 ;;
- javascript) digest=b10957140a7969819022eac23a6a37d0c6a65de12a84704ca71c416b980edb5c ;;
- python) digest=ae506772fcc6abeb810dc862c9346eaba55e6e6d65c9df56f74d6966690ee507 ;;
+ actions) digest=3cbe676d1ed731d0befbdc9fb6637c8957e8e3ac389adbc3d75a6cb9f2cc20cc ;;
+ javascript) digest=872a02eaa11b6ed6dac33796d1b964827d12ab93582db5479de579ea8f6a3539 ;;
+ python) digest=1e7d6480d37634a2d3e205c59ae3ecf665e849ac1234f100f42376bc91b17d36 ;;
  *) exit 2 ;;
 esac
 output="$root/tests/test-artifacts/native-codeql-$language"
@@ -39,7 +39,7 @@ category=$language
 archive="$work/codeql.tar.zst"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     --connect-timeout 30 --max-time 600 --max-filesize 160000000 --output "$archive" \
-    https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.5/codeql-bundle-${language}-linux64.tar.zst
+    https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/codeql-bundle-${language}-linux64.tar.zst
 printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
 mkdir "$work/bundle"
 tar --zstd -xf "$archive" -C "$work/bundle"
@@ -60,7 +60,7 @@ python3 - "$output/analysis.json" "$source_commit" "$analyzed_commit" "$ref" "$r
 import json,sys
 from pathlib import Path
 file,source,analyzed,ref,root,status,language=sys.argv[1:]
-Path(file).write_text(json.dumps({'version':1,'toolVersion':'2.27.5','language':language,'querySuite':'default','sourceCommit':source,
+Path(file).write_text(json.dumps({'version':1,'toolVersion':'2.27.6','language':language,'querySuite':'default','sourceCommit':source,
     'analyzedCommit':analyzed,'ref':ref,'sourceRoot':Path(root).as_uri()+'/',
     'exitCode':int(status)},indent=2)+'\n')
 PY
