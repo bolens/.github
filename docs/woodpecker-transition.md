@@ -97,7 +97,10 @@ CodeQL uses checksum-pinned language bundles, bounded processes and logs, and op
 report packets. The trusted `main` publication workflow collects one language per
 checkpoint, verifies current forge identities and SARIF categories, and waits for
 successful GitHub processing before recording publication. It retains evidence
-and checkpoints for 90 days. The default query selection matches the existing
+and checkpoints for 90 days. PR analysis resolves the exact
+`refs/pull/<number>/merge` Git reference and verifies its head and base parents;
+it does not depend on removed PR payload fields. Unknown merge identities fail
+without advancing checkpoints, while confirmed source changes are superseded. The default query selection matches the existing
 [CodeQL default suite](https://docs.github.com/en/code-security/tutorials/customize-code-scanning/customize-analysis).
 
 Native image acceptance and all three CodeQL languages passed on merged main.
