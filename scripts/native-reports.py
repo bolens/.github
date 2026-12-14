@@ -20,7 +20,7 @@ import zlib
 
 PREFIX = 'NATIVE_REPORT_V1 '
 HOST = 'https://woodpecker.bolens.dev'
-REPOS = {39: (2, 'bolens/ps-profile'), 41: (1, 'bolens/asking-ng')}
+REPOS = {27: (2, 'bolens/asking-ng'), 31: (2, 'bolens/.github'), 39: (2, 'bolens/ps-profile'), 41: (1, 'bolens/asking-ng')}
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_RAW = 96 * 1024 * 1024
 MAX_FILES = 512

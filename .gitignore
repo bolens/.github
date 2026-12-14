@@ -20,3 +20,5 @@ devenv.local.yaml
 !/.vscode/launch.json
 !/.vscode/*.code-snippets
 !/.vscode/README.md
+# Invocation-owned native CI deliverables; retained through verified report packets.
+tests/test-artifacts/

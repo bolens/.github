@@ -76,3 +76,33 @@ unrelated logs. Use a separate checkpoint: its label selection is recorded and
 cannot be reused by a different selection or the unfiltered collector. Filtering
 changes no forge/repository binding, report integrity checks, or resource limits.
 The collector never parses or executes SARIF, review diagnostics or ZIP payloads.
+
+## Remaining native owners
+
+The additional native workflows preserve the remaining image and CodeQL compute:
+
+| Phase | Native workflow | Acceptance |
+| --- | --- | --- |
+| `test` | `packaging` | Exact reviewed immutable PR SHA or protected main; actual editor image and source-free Nix Docker image on the dedicated runner |
+| `validate` | `codeql-actions` | Actions extraction and the existing default query suite |
+| `validate` | `codeql-javascript` | JavaScript and TypeScript extraction, retaining the `javascript-typescript` SARIF category |
+| `validate` | `codeql-python` | Python extraction and the existing default query suite |
+
+`bash scripts/ci/check-packaging.sh editor` and its `nix` variant own the image
+acceptance commands. Packaging has capacity one, runs without registry credentials,
+and is serialized with the other Grove worker. PRs use SHA-named protected refs,
+a private host review receipt, and fresh ruleset verification before admission.
+
+CodeQL uses checksum-pinned language bundles, bounded processes and logs, and opaque
+report packets. The trusted `main` publication workflow collects one language per
+checkpoint, verifies current forge identities and SARIF categories, and waits for
+successful GitHub processing before recording publication. It retains evidence
+and checkpoints for 90 days. The default query selection matches the existing
+[CodeQL default suite](https://docs.github.com/en/code-security/tutorials/customize-code-scanning/customize-analysis).
+
+The existing hosted image and default CodeQL owners remain active during
+qualification. Retire them only after current-source native execution, actual
+trusted publication, and genuine merged-main proof succeed. Keep the GitHub
+workflow-call compatibility test and trusted publication/update/assignment controls.
+The observed hosted Mac runner is ARM; the available native Mac is Intel, so
+architecture coverage needs an explicit policy before that owner changes.
