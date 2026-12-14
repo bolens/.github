@@ -33,8 +33,8 @@ native gate; the focused commands below remain useful during development.
 | Phase | Check group / local command | Native workflow / step | Retained hosted owner / boundary |
 | --- | --- | --- | --- |
 | `validate` | Fleet tooling: `devenv test` | `woodpecker` / `development-environment` | PR, main push and native manual validation; no publisher credentials |
-| `test` | Tooling fixtures: `python3 -m unittest discover -s tests -v` | Included in the same development gate | Spec Kit caller, macOS and actual Docker/editor checks retain their own hosted selection |
-| `validate` | Workflow syntax/security: `actionlint`; `zizmor --offline --min-severity medium --min-confidence medium .github` | Included in the same development gate | Manual hosted fallbacks and CodeQL keep their existing triggers |
+| `test` | Tooling fixtures: `python3 -m unittest discover -s tests -v` | Included in the same development gate | Spec Kit caller and ARM macOS retain hosted checks; Linux image checks use native packaging |
+| `validate` | Workflow syntax/security: `actionlint`; `zizmor --offline --min-severity medium --min-confidence medium .github` | Included in the same development gate | Manual hosted fallbacks remain available; native CodeQL publishes through the trusted main workflow |
 
 Reviewed `main` delivers shared configuration. Reusable caller updates and local
 installation remain separately scoped actions; this repository has no versioned
@@ -42,9 +42,10 @@ artifact or site publisher.
 
 ## Delivery
 
-Require `ci/woodpecker/pr/woodpecker` and the retained hosted Development
-environment result before squash merging, then verify the genuine merged-main
-pipeline. Woodpecker runs workflow syntax/security, fleet tooling tests, managed
+Require `ci/woodpecker/pr/woodpecker`, the three
+`ci/woodpecker/pr/codeql-*` checks, `ci/woodpecker/push/packaging`, and the retained
+hosted Development environment result before squash merging, then verify the
+genuine merged-main pipeline. Woodpecker runs workflow syntax/security, fleet tooling tests, managed
 Spec Kit validation, and all five source-lint language fixtures through the
 existing development gate. The duplicate hosted Validate, zizmor, and Source
 lint jobs remain manual fallbacks. The dedicated hosted Spec Kit caller workflow exercises the actual reusable
@@ -52,9 +53,10 @@ validator on every PR and main push. It has no manual maintenance trigger;
 manual validation retains the separate immutable caller. Reusable workflow
 interfaces remain unchanged.
 
-The hosted development gate retains macOS native checks and actual Linux Docker
-and editor-image acceptance. It skips the duplicate Linux native invocation.
-Administrative update automation and CodeQL keep their existing workflows.
+The hosted development gate retains automatic ARM macOS native checks. Linux
+Docker and editor-image acceptance run on the dedicated native packaging runner;
+manual dispatch also retains both hosted Linux image checks as recovery fallbacks.
+Administrative update automation retains its existing authority.
 
 Local validation is evidence for the source; it does not establish native
 runner success. Failure leaves existing GitHub validation available. Recover
@@ -64,11 +66,9 @@ Review image pins monthly and after security releases against the official
 registries. Existing dependency automation does not discover these Woodpecker
 YAML image references; updates require a reviewed PR and native execution.
 
-The rollout also combines the open compatible lint-tool, Actions and editor
-image updates. Editor changes select the hosted development gate, which builds
-the actual devcontainer Dockerfile and executes its post-create smoke as a
-non-root user with no network, capabilities, or writable image filesystem.
-This is separate from the Nix-generated Docker development image.
+The native packaging gate builds the actual devcontainer Dockerfile and executes
+its post-create smoke as a non-root user with no network, capabilities, or writable
+image filesystem. This is separate from the Nix-generated Docker development image.
 
 Native metrics additionally retain their original 90-day artifact window. Scoped
 consumers may use `native-reports.py collect --label WORKFLOW` to avoid downloading
@@ -100,12 +100,13 @@ successful GitHub processing before recording publication. It retains evidence
 and checkpoints for 90 days. The default query selection matches the existing
 [CodeQL default suite](https://docs.github.com/en/code-security/tutorials/customize-code-scanning/customize-analysis).
 
-The existing hosted image and default CodeQL owners remain active during
-qualification. Retire them only after current-source native execution, actual
-trusted publication, and genuine merged-main proof succeed. Keep the GitHub
-workflow-call compatibility test and trusted publication/update/assignment controls.
-The observed hosted Mac runner is ARM; the available native Mac is Intel, so
-architecture coverage needs an explicit policy before that owner changes.
+Native image acceptance and all three CodeQL languages passed on merged main.
+The trusted publisher uploaded each language successfully and GitHub finished
+processing each report; the native weekly CodeQL schedule is enabled. GitHub
+default CodeQL setup is disabled, and automatic Linux image compute is retired.
+Keep the GitHub workflow-call compatibility test and trusted publication, update
+and assignment controls. The hosted Mac runner is ARM; retain its automatic
+coverage because the available native Mac is Intel.
 
 The helper bundle is reusable by the separate GitHub Asking scaffold. Its caller
 pins a shared commit and the SHA-256 of `scripts/native-codeql-tools.json`; that
