@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "snapshots": [
+    {
+      "period": "2026-04",
+      "capturedAt": "2026-04-22T22:17:13.124Z",
+      "commit": "4b4ec09b5b5b9ff7b86731828330b3c415459110",
+      "wallaceCli": "^4.0.2",
+      "aggregate": {
+        "loc": 4394,
+        "bytes": 160927,
+        "rules": 980,
+        "selectors": 1157,
+        "declarations": 3165,
+        "complexityMax": 13,
+        "fileCount": 4
+      },
+      "files": {
+        "src/index.css": {
+          "loc": 3439,
+          "bytes": 126323,
+          "rules": 778,
+          "selectors": 950,
+          "declarations": 2422,
+          "complexityMax": 13,
+          "complexityMean": 1.929,
+          "specificityMax": "1/1/2"
+        },
+        "src/theme/color-palettes.css": {
+          "loc": 195,
+          "bytes": 8407,
+          "rules": 9,
+          "selectors": 9,
+          "declarations": 185,
+          "complexityMax": 3,
+          "complexityMean": 2.889,
+          "specificityMax": "0/1/1"
+        },
+        "src/theme/reading-comfort.css": {
+          "loc": 53,
+          "bytes": 3138,
+          "rules": 20,
+          "selectors": 25,
+          "declarations": 27,
+          "complexityMax": 5,
+          "complexityMean": 4.48,
+          "specificityMax": "0/1/2"
+        },
+        "src/ui/ui-kit.css": {
+          "loc": 707,
+          "bytes": 23059,
+          "rules": 173,
+          "selectors": 173,
+          "declarations": 531,
+          "complexityMax": 6,
+          "complexityMean": 1.428,
+          "specificityMax": "0/3/0"
+        }
+      }
+    },
+    {
+      "period": "2026-12",
+      "capturedAt": "2026-12-14T00:53:31.416Z",
+      "commit": "unknown",
+      "wallaceCli": "^4.0.2",
+      "aggregate": {
+        "loc": 4442,
+        "bytes": 163380,
+        "rules": 989,
+        "selectors": 1174,
+        "declarations": 3196,
+        "complexityMax": 13,
+        "fileCount": 4
+      },
+      "files": {
+        "src/index.css": {
+          "loc": 3477,
+          "bytes": 128275,
+          "rules": 787,
+          "selectors": 965,
+          "declarations": 2445,
+          "complexityMax": 13,
+          "complexityMean": 2.018,
+          "specificityMax": "1/1/2"
+        },
+        "src/theme/color-palettes.css": {
+          "loc": 203,
+          "bytes": 8815,
+          "rules": 9,
+          "selectors": 9,
+          "declarations": 193,
+          "complexityMax": 3,
+          "complexityMean": 2.889,
+          "specificityMax": "0/1/1"
+        },
+        "src/theme/reading-comfort.css": {
+          "loc": 55,
+          "bytes": 3231,
+          "rules": 20,
+          "selectors": 27,
+          "declarations": 27,
+          "complexityMax": 5,
+          "complexityMean": 4.519,
+          "specificityMax": "0/1/2"
+        },
+        "src/ui/ui-kit.css": {
+          "loc": 707,
+          "bytes": 23059,
+          "rules": 173,
+          "selectors": 173,
+          "declarations": 531,
+          "complexityMax": 6,
+          "complexityMean": 1.428,
+          "specificityMax": "0/3/0"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "repo": 41,
+  "forge": 1,
+  "label": "css-wallace-monthly",
+  "version": 1,
+  "generations": [
+    {
+      "repo": 41,
+      "forge": 1,
+      "pipeline": 17,
+      "revision": "160c2180c3ff7abdabb45ee519db1e35ada8ec0f",
+      "event": "cron",
+      "ref": "refs/heads/main",
+      "label": "css-wallace-monthly",
+      "files": {
+        "metrics/css-wallace-history.json": "d4537d2d334ac37239a5175dda8cbc45c98132ca040249429cc44efc557c4130",
+        "metrics/css-wallace-report.md": "3e1fba63a5c3dc49b3d36a97c603f12cf26081a0279d72dccdd0cdaaf47d6dd4"
+      }
+    }
+  ]
+}
