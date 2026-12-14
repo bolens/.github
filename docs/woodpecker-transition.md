@@ -106,3 +106,18 @@ trusted publication, and genuine merged-main proof succeed. Keep the GitHub
 workflow-call compatibility test and trusted publication/update/assignment controls.
 The observed hosted Mac runner is ARM; the available native Mac is Intel, so
 architecture coverage needs an explicit policy before that owner changes.
+
+The helper bundle is reusable by the separate GitHub Asking scaffold. Its caller
+pins a shared commit and the SHA-256 of `scripts/native-codeql-tools.json`; that
+manifest binds all five helper files. `NATIVE_CODEQL_REPO=27` permits Actions only,
+while this repository's native ID 31 permits the three languages above. The
+publisher derives its own approved destination from `GITHUB_REPOSITORY`, requires
+`refs/heads/main`, and rejects repository or language checkpoint mismatches.
+Run `python3 scripts/update-native-codeql-manifest.py` after helper changes; the
+complete development gate checks that the manifest is current.
+
+GitHub blocks external CodeQL SARIF while its default setup is enabled. For that
+owner, first retain the current default configuration and successful hosted run,
+qualify all native languages on merged main, then disable default setup and
+immediately qualify trusted uploads. Restore the saved default setup if upload or
+processing fails. No native job receives the credential used for that cutover.
