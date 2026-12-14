@@ -20,7 +20,7 @@ import zlib
 
 PREFIX = 'NATIVE_REPORT_V1 '
 HOST = 'https://woodpecker.bolens.dev'
-REPOS = {39: (2, 'bolens/ps-profile'), 41: (1, 'bolens/asking-ng')}
+REPOS = {27: (2, 'bolens/asking-ng'), 31: (2, 'bolens/.github'), 39: (2, 'bolens/ps-profile'), 41: (1, 'bolens/asking-ng')}
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_RAW = 96 * 1024 * 1024
 MAX_FILES = 512
@@ -282,7 +282,7 @@ def collect(repo, output, state, client=None, now=None, output_budget=None, labe
                 save(page)
                 return records
             detail = client.get(f'/api/repos/{repo}/pipelines/{number}')
-            if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'declined', 'skipped'}:
+            if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'canceled', 'declined', 'skipped'}:
                 raise ValueError('Pipeline changed during collection')
             budget_start = output_budget.copy()
             try:
