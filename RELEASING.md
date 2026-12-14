@@ -59,11 +59,13 @@ publication commands.
    release or deployment and that action is authorized. Existing authorization
    carries forward. A merge alone does not prove publication succeeded.
 
-For this repository, require `ci/woodpecker/pr/woodpecker` and the hosted
+For this repository, require `ci/woodpecker/pr/woodpecker`, the three
+`ci/woodpecker/pr/codeql-*` checks, `ci/woodpecker/push/packaging`, and the hosted
 Development environment result. The native gate covers fleet tooling tests,
 workflow syntax/security, Spec Kit integrity, and source lint. The hosted gate
-retains macOS and actual Docker/editor-image acceptance; the reusable Spec Kit
-caller and CodeQL remain hosted. Duplicate Validate, zizmor, and Source lint jobs
+retains ARM macOS; native packaging owns automatic Docker/editor-image acceptance,
+and native CodeQL uses trusted hosted publication. The reusable Spec Kit caller
+remains hosted. Duplicate Validate, zizmor, and Source lint jobs
 are manual fallbacks. Verify the actual merged-main native pipeline. See the
 [transition contract](docs/woodpecker-transition.md).
 
