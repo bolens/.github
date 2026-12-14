@@ -282,7 +282,7 @@ def collect(repo, output, state, client=None, now=None, output_budget=None, labe
                 save(page)
                 return records
             detail = client.get(f'/api/repos/{repo}/pipelines/{number}')
-            if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'declined', 'skipped'}:
+            if detail.get('number') != number or detail.get('commit') != revision or detail.get('finished') != finished or detail.get('status') not in {'success', 'failure', 'error', 'killed', 'canceled', 'declined', 'skipped'}:
                 raise ValueError('Pipeline changed during collection')
             budget_start = output_budget.copy()
             try:

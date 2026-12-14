@@ -145,6 +145,17 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.collect(39, self.root / 'changed-selection', state, client, labels=['different'])
 
+    def test_canceled_pipeline_preserves_its_terminal_status_and_reports(self):
+        client, responses = self.fixture()
+        responses['/api/repos/39/pipelines?page=1&perPage=50'][0]['status'] = 'canceled'
+        responses['/api/repos/39/pipelines/93']['status'] = 'canceled'
+        state = {}
+        rows = MODULE.collect(39, self.root / 'canceled', state, client)
+        self.assertEqual(rows[0]['status'], 'canceled')
+        self.assertTrue(rows[0]['complete'])
+        self.assertEqual(state['39']['processed'], ['93:' + REVISION])
+        self.assertEqual(MODULE.collect(39, self.root / 'again', state, client), [])
+
     def test_empty_selection_preserves_explicit_incomplete_metadata_without_logs(self):
         client, _ = self.fixture()
         rows = MODULE.collect(39, self.root / 'not-selected', {}, client, labels=['absent'])
