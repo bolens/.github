@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Run the Woodpecker pipelines locally in their pinned containers.
+#
+# Every step's image, commands, environment, user, network and failure policy
+# is read from .woodpecker/<pipeline>.yml by scripts/woodpecker-steps.py, so a
+# local run executes what CI executes. Shared from bolens/.github
+# (omarchy-plugin/); edit it there, not in a plugin repository.
+#
+# Nothing from the host desktop is shared: no Wayland/X11 display, PipeWire or
+# D-Bus socket, XDG runtime directory, device, or Docker socket is mounted, and
+# no host environment variable is passed through. Window and audio harnesses run
+# against the owned headless labwc compositor and private PipeWire registry that
+# scripts/qml-runtime-fixture.py creates inside the container.
+#
+# The checkout is snapshotted (tracked and untracked, non-ignored files) into a
+# private clone per pipeline, so the working tree, index and Git configuration
+# are unchanged and pipelines cannot see each other's files.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/test-headless [--keep] [PIPELINE|all]...
+
+Runs the named Woodpecker pipelines (default: plugin) with the same images,
+commands, environment, user and network boundaries as .woodpecker/<name>.yml.
+"all" runs every pipeline that reports on pull requests.
+
+Environment:
+  CONTAINER_ENGINE  podman (default when installed) or docker
+  PLUGIN_CI_IMAGE   replace the pinned omarchy-plugin-ci image, to qualify a
+                    locally built toolchain candidate before it is published
+  --keep            keep the private snapshot directory for inspection
+USAGE
+  printf '\nPipelines:'
+  for file in "$root"/.woodpecker/*.yml; do printf ' %s' "$(basename -- "$file" .yml)"; done
+  printf '\n'
+}
+
+steps_of() { python3 "$root/scripts/woodpecker-steps.py" "$root/.woodpecker/$1.yml"; }
+
+keep=false
+pipelines=()
+for argument in "$@"; do
+  case "$argument" in
+    -h|--help) usage; exit 0 ;;
+    --keep) keep=true ;;
+    all)
+      for file in "$root"/.woodpecker/*.yml; do
+        name=$(basename -- "$file" .yml)
+        if steps_of "$name" | python3 -c 'import json,sys; sys.exit("pull_request" not in json.load(sys.stdin)["events"])'; then
+          pipelines+=("$name")
+        fi
+      done
+      ;;
+    *)
+      if [[ $argument =~ ^[a-z0-9-]+$ && -f $root/.woodpecker/$argument.yml ]]; then pipelines+=("$argument")
+      else usage >&2; exit 2
+      fi
+      ;;
+  esac
+done
+(( ${#pipelines[@]} )) || pipelines=(plugin)
+# Refuse an unsupported pipeline before building anything.
+for pipeline in "${pipelines[@]}"; do steps_of "$pipeline" >/dev/null; done
+
+engine=${CONTAINER_ENGINE:-}
+if [[ -z $engine ]]; then
+  if command -v podman >/dev/null; then engine=podman
+  elif command -v docker >/dev/null; then engine=docker
+  else printf 'test-headless needs podman or docker.\n' >&2; exit 2
+  fi
+fi
+command -v "$engine" >/dev/null || { printf 'Container engine not found: %s\n' "$engine" >&2; exit 2; }
+rootless=false
+engine_version=$("$engine" --version 2>/dev/null || true)
+if [[ $(basename -- "$engine") == *podman* || ${engine_version,,} == *podman* ]]; then rootless=true; fi
+
+qualify_image() {
+  local image=$1
+  # Qualify an unpublished toolchain candidate (RELEASING.md) without editing pins.
+  if [[ -n ${PLUGIN_CI_IMAGE:-} && $image == ghcr.io/bolens/omarchy-plugin-ci@* ]]; then
+    printf '%s\n' "$PLUGIN_CI_IMAGE"; return
+  fi
+  # Docker and Woodpecker resolve short names on Docker Hub; Podman needs it said.
+  if [[ $image != */* ]]; then printf 'docker.io/library/%s\n' "$image"
+  elif [[ ${image%%/*} == *.* || ${image%%/*} == *:* || ${image%%/*} == localhost ]]; then printf '%s\n' "$image"
+  else printf 'docker.io/%s\n' "$image"
+  fi
+}
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/plugin-headless.XXXXXX")
+cleanup_image=
+cleanup() {
+  local status=$?
+  if [[ $keep == true ]]; then
+    printf 'Kept snapshot: %s\n' "$scratch" >&2
+  else
+    # Rootful Docker may leave files owned by container users; remove them from
+    # inside a container instead of requiring host privileges.
+    if [[ $rootless == false && -n $cleanup_image ]]; then
+      "$engine" run --rm --network none --volume "$scratch:/scratch" "$cleanup_image" \
+        sh -c 'rm -rf /scratch/work-*' >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$scratch" 2>/dev/null || { chmod -R u+rwX -- "$scratch" 2>/dev/null; rm -rf -- "$scratch" || true; }
+  fi
+  exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+# Snapshot the working tree through a temporary index; the user's index and
+# refs are untouched. Ignored files (node_modules, _site, caches) are excluded.
+index=$scratch/index
+GIT_INDEX_FILE=$index git -C "$root" read-tree HEAD
+GIT_INDEX_FILE=$index git -C "$root" add --all
+tree=$(GIT_INDEX_FILE=$index git -C "$root" write-tree)
+commit=$(GIT_AUTHOR_NAME=snapshot GIT_AUTHOR_EMAIL=snapshot@localhost \
+  GIT_COMMITTER_NAME=snapshot GIT_COMMITTER_EMAIL=snapshot@localhost \
+  git -C "$root" commit-tree "$tree" -p HEAD -m 'Local headless test snapshot')
+git init --quiet --bare "$scratch/snapshot.git"
+git -C "$root" -c core.hooksPath=/dev/null push --quiet --no-verify "$scratch/snapshot.git" "$commit:refs/heads/snapshot"
+rm -f -- "$index"
+
+# run_step WORKSPACE PIPELINE STEP_JSON: returns the step's exit status.
+run_step() {
+  local workspace=$1 pipeline=$2 step=$3 name image network user failure script
+  local -a environment=() options
+  {
+    IFS= read -r name; IFS= read -r image; IFS= read -r network
+    IFS= read -r user; IFS= read -r failure
+  } < <(python3 -c 'import json,sys; s=json.loads(sys.argv[1]); print("\n".join(s[k] for k in ("name","image","network","user","failure")))' "$step")
+  mapfile -d '' -t environment < <(python3 -c 'import json,sys; [sys.stdout.write(k+"="+v+"\0") for k,v in json.loads(sys.argv[1])["environment"].items()]' "$step")
+  # Woodpecker runs the commands as one shell script that stops at the first failure.
+  # shellcheck disable=SC2016 # $HOME expands inside the container.
+  script=$(python3 -c 'import json,shlex,sys
+s = json.loads(sys.argv[1])
+print("set -e")
+print("mkdir -p \"$HOME\"")
+for command in s["commands"]:
+    print("printf \"+ %s\\n\" " + shlex.quote(command))
+    print(command)' "$step")
+  image=$(qualify_image "$image")
+  cleanup_image=$image
+  options=(--rm --init --workdir /workspace --env CI=true --env HOME=/tmp/owned-home)
+  options+=(--env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/workspace)
+  options+=(--security-opt no-new-privileges --pids-limit 2048 --memory 6g)
+  [[ $network == none ]] && options+=(--network none)
+  if [[ $user != root ]]; then
+    options+=(--cap-drop ALL)
+    if [[ $rootless == true ]]; then
+      options+=(--userns "keep-id:uid=${user%%:*},gid=${user##*:}" --user "$user")
+    else
+      chmod -R a+rwX -- "$workspace"
+      options+=(--user "$user")
+    fi
+  fi
+  local variable
+  for variable in "${environment[@]}"; do options+=(--env "$variable"); done
+  printf '\n==> %s/%s (%s, network %s, user %s)\n' "$pipeline" "$name" "${image%%@*}" "$network" "$user"
+  local status=0
+  "$engine" run "${options[@]}" --volume "$workspace:/workspace" "$image" bash -c "$script" || status=$?
+  if (( status )) && [[ $failure == ignore ]]; then
+    printf '%s/%s failed (allowed: failure: ignore, as in CI)\n' "$pipeline" "$name"
+    status=0
+  fi
+  return "$status"
+}
+
+for pipeline in "${pipelines[@]}"; do
+  workspace=$scratch/work-$pipeline
+  git clone --quiet --branch snapshot "$scratch/snapshot.git" "$workspace"
+  mapfile -t steps < <(steps_of "$pipeline" | python3 -c 'import json,sys; [print(json.dumps(s)) for s in json.load(sys.stdin)["steps"]]')
+  for step in "${steps[@]}"; do run_step "$workspace" "$pipeline" "$step"; done
+done
+printf '\nHeadless pipelines passed: %s\n' "${pipelines[*]}"

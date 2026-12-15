@@ -15,6 +15,8 @@ guidance, not an upstream-managed template.
 - `scripts/bootstrap-spec-kit`
 - `templates/spec-kit.yml`
 - `docs/spec-kit.md`
+- `omarchy-plugin/`, `scripts/sync-omarchy-plugin-ci.py`, `scripts/update-image-digests.py`
+  and `docs/omarchy-plugin-ci.md` (shared Omarchy plugin CI)
 
 ## Specification and plan decisions
 
