@@ -11,6 +11,7 @@ Shared GitHub workflow and community-policy contracts.
 | Deliver or recover | [RELEASING.md](../RELEASING.md) |
 | Plan substantial changes | [.specify/memory/project-guide.md](../.specify/memory/project-guide.md) |
 | Non-negotiable constraints | [.specify/memory/constitution.md](../.specify/memory/constitution.md) |
+| Omarchy plugin CI, shared files and image pins | [omarchy-plugin-ci.md](omarchy-plugin-ci.md) |
 
 ## Architecture
 

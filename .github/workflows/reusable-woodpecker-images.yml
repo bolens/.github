@@ -1,0 +1,91 @@
+name: Reusable Woodpecker image update
+
+# Dependabot does not read .woodpecker/*.yml. This refreshes tagged image
+# digests there and opens one pull request; the caller's Woodpecker pipelines
+# gate it like any other change. Untagged `name@sha256:` pins stay frozen.
+
+on:
+  workflow_call:
+    inputs:
+      tooling-ref:
+        description: Immutable bolens/.github commit containing the updater
+        required: true
+        type: string
+      update-branch:
+        description: Branch used for the update pull request
+        required: false
+        type: string
+        default: automation/woodpecker-images
+
+permissions: {}
+
+jobs:
+  update:
+    name: Update Woodpecker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate tooling revision
+        env:
+          TOOLING_REF: ${{ inputs.tooling-ref }}
+        run: |
+          [[ "${TOOLING_REF}" =~ ^[0-9a-f]{40}$ ]]
+
+      - name: Checkout fleet updater
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bolens/.github
+          ref: ${{ inputs.tooling-ref }}
+          path: .fleet-config
+          persist-credentials: false
+
+      - name: Exclude workflow tooling from updates
+        run: |
+          printf '/.fleet-config/\n' >>.git/info/exclude
+
+      - name: Refresh image digests
+        id: update
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(.woodpecker/*.yml .woodpecker/*.yaml)
+          if ((${#files[@]} == 0)); then
+            echo 'needed=false' >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          python3 .fleet-config/scripts/update-image-digests.py --write \
+            --summary "${RUNNER_TEMP}/images.md" "${files[@]}"
+          if git diff --quiet; then
+            echo 'needed=false' >>"${GITHUB_OUTPUT}"
+          else
+            echo 'needed=true' >>"${GITHUB_OUTPUT}"
+            {
+              echo 'Refresh pinned Woodpecker image digests:'
+              echo
+              cat "${RUNNER_TEMP}/images.md"
+              echo
+              echo 'Release tags move within their major version; other tags keep'
+              echo 'their name. Untagged digest-only pins are frozen on purpose.'
+            } >"${RUNNER_TEMP}/body.md"
+          fi
+
+      - name: Open update pull request
+        if: steps.update.outputs.needed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          token: ${{ github.token }}
+          branch: ${{ inputs.update-branch }}
+          delete-branch: true
+          sign-commits: true
+          commit-message: "ci: refresh Woodpecker image digests"
+          title: "ci: refresh Woodpecker image digests"
+          body-path: ${{ runner.temp }}/body.md
+          labels: dependencies,automation
