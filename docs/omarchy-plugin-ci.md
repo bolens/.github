@@ -44,6 +44,16 @@ prepares that shell without the reviewed pins or palette backport, only naming
 style token groups for qmllint. Its receipt records `"reviewed": false`. A
 canary failure is upstream drift to plan for; the step is `failure: ignore`.
 
+## Changelog page
+
+Each plugin commits `docs/changelog/index.html`, rendered from `CHANGELOG.md`
+by the shared `scripts/render-changelog.py`. The plugin's own
+`scripts/build-site.sh` holds its site name, URL and accent.
+`scripts/check-changelog-page.sh` runs that build in a throwaway copy of the
+tracked files and fails when the committed page differs, so the `repository`
+pipeline catches a changelog edit committed without its page. To fix it, run
+`scripts/build-site.sh` and commit the regenerated page.
+
 ## Image digests
 
 Dependabot updates Dockerfiles and actions but not `.woodpecker/*.yml`.
