@@ -181,6 +181,8 @@ class SyncTests(unittest.TestCase):
             "scripts/with-qml-imports.sh",
             "scripts/prepare-qml-imports.py",
             "scripts/qml-import-profile.json",
+            "scripts/render-changelog.py",
+            "scripts/check-changelog-page.sh",
         ):
             self.assertIn(required, names)
         self.assertFalse(any("__pycache__" in name for name in names))
@@ -358,9 +360,67 @@ class HeadlessRunnerTests(unittest.TestCase):
     def test_shell_scripts_pass_shellcheck(self):
         subprocess.run(
             ["shellcheck", *(SHARED / "scripts" / name for name in (
-                "test-headless", "woodpecker-compatibility.sh", "woodpecker-devenv.sh", "with-qml-imports.sh"))],
+                "test-headless", "woodpecker-compatibility.sh", "woodpecker-devenv.sh", "with-qml-imports.sh",
+                "check-changelog-page.sh"))],
             check=True,
         )
+
+
+BUILD_SITE = """\
+#!/usr/bin/env bash
+set -euo pipefail
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+python3 "$repo_root/scripts/render-changelog.py" --name "Example Plugin" --base-url https://bolens.github.io/example/ --source "$repo_root/CHANGELOG.md" --output "$repo_root/docs/changelog/index.html"
+git -C "$repo_root" log -1 --format=%cs -- docs >/dev/null
+rm -rf -- "$repo_root/_site"
+cp -R -- "$repo_root/docs" "$repo_root/_site"
+"""
+
+
+class ChangelogPageTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "scripts").mkdir()
+        for name in ("render-changelog.py", "check-changelog-page.sh"):
+            shutil.copy2(SHARED / "scripts" / name, self.repo / "scripts" / name)
+        (self.repo / "scripts/build-site.sh").write_text(BUILD_SITE)
+        (self.repo / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n### Fixed\n\n- First entry.\n")
+        (self.repo / ".gitignore").write_text("_site/\n")
+        self.git("init", "-q")
+        self.commit()
+        subprocess.run(["bash", "scripts/build-site.sh"], cwd=self.repo, check=True)
+        shutil.rmtree(self.repo / "_site")
+        self.commit()
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "update")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, *args], check=True)
+
+    def check(self):
+        return subprocess.run(["bash", "scripts/check-changelog-page.sh"], cwd=self.repo, text=True, capture_output=True)
+
+    def status(self):
+        return subprocess.run(["git", "-C", self.repo, "status", "--porcelain"], text=True, capture_output=True, check=True).stdout
+
+    def test_fresh_page_passes_without_touching_the_repository(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("matches CHANGELOG.md", result.stdout)
+        self.assertEqual(self.status(), "")
+        self.assertFalse((self.repo / "_site").exists())
+
+    def test_stale_page_fails_with_the_fix(self):
+        with (self.repo / "CHANGELOG.md").open("a") as changelog:
+            changelog.write("- Second entry.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("docs/changelog/index.html is stale", result.stderr)
+        self.assertIn("Second entry", result.stderr)
+        self.assertEqual(self.status(), " M CHANGELOG.md\n")
 
 
 if __name__ == "__main__":
