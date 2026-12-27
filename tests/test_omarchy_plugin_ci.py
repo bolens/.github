@@ -387,9 +387,16 @@ class ChangelogPageTests(unittest.TestCase):
         (self.repo / "scripts/build-site.sh").write_text(BUILD_SITE)
         (self.repo / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n### Fixed\n\n- First entry.\n")
         (self.repo / ".gitignore").write_text("_site/\n")
+        # Refuse an inherited Git directory before even initializing the fixture.
+        local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines()
+        self.env = {key: value for key, value in os.environ.items() if key not in local_vars}
         self.git("init", "-q")
+        actual = subprocess.check_output(
+            ["git", "-C", self.repo, "rev-parse", "--show-toplevel"], env=self.env, text=True
+        )
+        self.assertEqual(Path(actual.strip()).resolve(), self.repo.resolve())
         self.commit()
-        subprocess.run(["bash", "scripts/build-site.sh"], cwd=self.repo, check=True)
+        subprocess.run(["bash", "scripts/build-site.sh"], cwd=self.repo, env=self.env, check=True)
         shutil.rmtree(self.repo / "_site")
         self.commit()
 
@@ -398,13 +405,13 @@ class ChangelogPageTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "update")
 
     def git(self, *args):
-        subprocess.run(["git", "-C", self.repo, *args], check=True)
+        subprocess.run(["git", "-C", self.repo, *args], env=self.env, check=True)
 
     def check(self):
-        return subprocess.run(["bash", "scripts/check-changelog-page.sh"], cwd=self.repo, text=True, capture_output=True)
+        return subprocess.run(["bash", "scripts/check-changelog-page.sh"], cwd=self.repo, env=self.env, text=True, capture_output=True)
 
     def status(self):
-        return subprocess.run(["git", "-C", self.repo, "status", "--porcelain"], text=True, capture_output=True, check=True).stdout
+        return subprocess.run(["git", "-C", self.repo, "status", "--porcelain"], env=self.env, text=True, capture_output=True, check=True).stdout
 
     def test_fresh_page_passes_without_touching_the_repository(self):
         result = self.check()
