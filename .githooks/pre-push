@@ -3,6 +3,12 @@ set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+# Nested Git commands in tests must never act on the pushing worktree.
+local_vars=$(git rev-parse --local-env-vars)
+while IFS= read -r key; do
+  unset "$key"
+done <<<"$local_vars"
+head=$(git rev-parse --verify HEAD)
 find .specify -type f -name '*.json' -print0 | xargs -0 -r jq empty
 find .specify/scripts/bash -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
 if command -v specify >/dev/null 2>&1; then
@@ -11,3 +17,4 @@ fi
 python3 -m unittest discover -s tests -v
 actionlint
 zizmor --offline --min-severity medium --min-confidence medium .github
+test "$(git rev-parse --verify HEAD)" = "$head"
