@@ -16,6 +16,19 @@
         "metrics/css-wallace-history.json": "d4537d2d334ac37239a5175dda8cbc45c98132ca040249429cc44efc557c4130",
         "metrics/css-wallace-report.md": "3e1fba63a5c3dc49b3d36a97c603f12cf26081a0279d72dccdd0cdaaf47d6dd4"
       }
+    },
+    {
+      "repo": 41,
+      "forge": 1,
+      "pipeline": 60,
+      "revision": "e1f2c4d5fe34085941e1b35b4773af4132c3e5e9",
+      "event": "cron",
+      "ref": "refs/heads/main",
+      "label": "css-wallace-monthly",
+      "files": {
+        "metrics/css-wallace-history.json": "88b76d7d221a7944ae71211e372ca1866655dfd5a27fa088a4c32dcc83e47375",
+        "metrics/css-wallace-report.md": "a6f162efa40cc5f9834d2e18e5c1ab47a6b8170c0552f471672b04d3beb7a3ce"
+      }
     }
   ]
 }
